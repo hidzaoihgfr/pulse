@@ -1715,7 +1715,8 @@ mod tests {
     #[tokio::test]
     async fn speaks_naturally() {
         let Ok(name) = std::env::var("PULSE_TEST_OLLAMA") else { return };
-        let ai = Ollama::new(ollama::URL);
+        let mut ai = Ollama::new(ollama::URL);
+        ai.slow = 8;
         let model = ai.models().await.unwrap().into_iter().find(|m| m.name == name).unwrap();
         let (db, dir) = tools::tests::temp_db();
         tools::tests::sample(&db);

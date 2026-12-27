@@ -26,6 +26,8 @@ pub struct Model {
 pub struct Ollama {
     http: reqwest::Client,
     url: String,
+    /// Essais sur une machine sans carte graphique : tout y est bien plus long.
+    pub slow: u64,
 }
 
 pub struct Reply {
@@ -38,11 +40,11 @@ impl Ollama {
     pub fn new(url: &str) -> Self {
         // Adresse locale : jamais par un proxy.
         let http = reqwest::Client::builder().no_proxy().connect_timeout(Duration::from_secs(2)).build().unwrap_or_default();
-        Ollama { http, url: url.into() }
+        Ollama { http, url: url.into(), slow: 1 }
     }
 
     async fn post(&self, path: &str, body: &Value, timeout: u64) -> AppResult<Value> {
-        let r = self.http.post(format!("{}{path}", self.url)).json(body).timeout(Duration::from_secs(timeout)).send().await?;
+        let r = self.http.post(format!("{}{path}", self.url)).json(body).timeout(Duration::from_secs(timeout * self.slow)).send().await?;
         Self::read(r).await
     }
 
@@ -88,7 +90,7 @@ impl Ollama {
             // Réponse directe : la réflexion multiplierait l'attente pour ces questions simples.
             body["think"] = json!(false);
         }
-        let r = self.http.post(format!("{}/api/chat", self.url)).json(&body).timeout(Duration::from_secs(180)).send().await?;
+        let r = self.http.post(format!("{}/api/chat", self.url)).json(&body).timeout(Duration::from_secs(180 * self.slow)).send().await?;
         if !r.status().is_success() {
             return Err(Self::read(r).await.err().unwrap_or_else(|| AppError::msg("Ollama : réponse illisible")));
         }

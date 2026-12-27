@@ -81,6 +81,7 @@ fn show(app: &AppHandle, focus: bool) {
             place(&app, &w);
         }
         if focus {
+            WANTED.store(true, Ordering::Relaxed);
             let _ = w.show();
             let _ = w.set_focus();
         } else {
@@ -110,7 +111,11 @@ pub fn notice(app: &AppHandle) {
     });
 }
 
+#[track_caller]
 fn conceal(w: &WebviewWindow) {
+    #[cfg(feature = "essai")]
+    eprintln!("BARRE : cachée depuis {}", std::panic::Location::caller());
+    WANTED.store(false, Ordering::Relaxed);
     let _ = w.hide();
     // Affichée sans la main, la fenêtre échappe au suivi de Tauri : on la cache aussi directement.
     #[cfg(windows)]
@@ -160,9 +165,15 @@ pub fn rest(app: &AppHandle) {
 /// Dernier affichage sans la main : une fenêtre toute neuve signale alors qu'elle la perd, sans l'avoir eue.
 static REVEALED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 
+/// La barre doit-elle être à l'écran ? Une fenêtre toute neuve se recache en finissant de naître.
+static WANTED: AtomicBool = AtomicBool::new(false);
+
 /// Affiche la barre au premier plan, sans lui donner la main.
 fn reveal(w: &WebviewWindow) {
     *REVEALED.lock() = Some(std::time::Instant::now());
+    WANTED.store(true, Ordering::Relaxed);
+    #[cfg(feature = "essai")]
+    eprintln!("BARRE : montrée");
     #[cfg(windows)]
     if let Ok(h) = w.hwnd() {
         crate::desktop::show_inactive(h.0 as isize);
@@ -219,7 +230,8 @@ pub fn resize(app: &AppHandle, height: f64, pill: bool) {
     if let Some(w) = app.get_webview_window(LABEL) {
         TUCKED.store(pill, Ordering::Relaxed);
         fit(&w, if pill { PILL } else { LogicalSize::new(WIDTH, height.clamp(MIN_HEIGHT, MAX_HEIGHT)) });
-        if pill && super::voice::in_call(app) && !games::is_playing(app) && !w.is_visible().unwrap_or(true) {
+        let hidden = !w.is_visible().unwrap_or(true);
+        if hidden && ((pill && super::voice::in_call(app) && !games::is_playing(app)) || WANTED.load(Ordering::Relaxed)) {
             reveal(&w);
         }
     }
