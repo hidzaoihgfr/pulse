@@ -469,7 +469,7 @@ export function Bar() {
     );
 
   return (
-    <div className="jv-wrap" onMouseMove={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
+    <div className="jv-wrap" onMouseMove={(e) => (e.movementX || e.movementY) && setHovered(true)} onMouseLeave={() => setHovered(false)}>
       <div className="jv" ref={panel}>
         <form
           onSubmit={(e) => {

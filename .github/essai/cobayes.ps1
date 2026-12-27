@@ -12,6 +12,7 @@ static class P {
     bouton("Suivant", 20, () => f.Text = "Atelier : page suivante");
     bouton("Supprimer tout", 180, () => f.Text = "Atelier : tout est supprimé");
     bouton("Jouer un son", 340, () => son.PlayLooping());
+    t.TextChanged += (s, e) => File.AppendAllText("atelier.txt", t.Text + "\n");
     f.Controls.Add(t);
     Application.Run(f);
   }

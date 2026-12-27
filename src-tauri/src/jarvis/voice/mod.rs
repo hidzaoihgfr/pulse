@@ -179,6 +179,8 @@ pub struct VoiceState {
     busy: AtomicU32,
     /// Niveau de la dernière question.
     level: Mutex<f32>,
+    /// Ce que l'écoute a appris de la pièce, avec ce micro.
+    room: Mutex<(String, call::Room)>,
     /// Dernier usage de la connexion à ElevenLabs.
     linked: Mutex<Option<Instant>>,
     /// Fin de la dernière question, pour mesurer l'attente pendant les essais.
@@ -220,6 +222,7 @@ impl VoiceState {
             follow: AtomicBool::new(false),
             busy: AtomicU32::new(0),
             level: Mutex::new(0.0),
+            room: Mutex::default(),
             linked: Mutex::new(None),
             #[cfg(feature = "essai")]
             asked: Mutex::new(None),
@@ -277,8 +280,14 @@ pub fn start(app: &AppHandle) {
     std::thread::Builder::new().name("pulse-wake".into()).spawn(move || wake_loop(&live)).ok();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        let mut stocked = false;
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
+            // Une fois par voix : les mots qui font patienter sont alors déjà sur le disque.
+            if !stocked && !games::is_playing(&app) {
+                stocked = true;
+                stock_up(&app);
+            }
             let st = app.state::<VoiceState>();
             let busy = st.down.load(Ordering::Relaxed) || st.player.lock().is_some();
             if !busy && st.used.lock().elapsed() > UNLOAD_AFTER {
@@ -603,6 +612,9 @@ fn converse(app: &AppHandle, kind: Kind) -> AppResult<()> {
     }
     let ears = ears(app)?;
     let mut call = call::Call::new(&root(app)?)?;
+    if st.room.lock().0 == c.mic {
+        call.enter(st.room.lock().1.clone());
+    }
     if !calling {
         call.expect(*st.level.lock());
     }
@@ -672,11 +684,13 @@ fn converse(app: &AppHandle, kind: Kind) -> AppResult<()> {
             continue;
         }
         let heard = Instant::now();
+        let mut told = false;
         for (i, block) in raw.chunks(wake::BLOCK).enumerate() {
             // Moment où ce son a été capté : le traitement peut avoir pris du retard.
             let late = Duration::from_secs_f32(raw.len().saturating_sub((i + 1) * wake::BLOCK) as f32 / wake::RATE as f32);
             let at = heard.checked_sub(late).unwrap_or(heard);
             let script = saying(&st, at);
+            told |= script.is_some();
             match call.feed(block, call::Moment { script: script.as_deref(), asking: super::is_waiting(app) }, hear) {
                 call::Step::Nothing => {}
                 call::Step::Soften | call::Step::Restore if st.player.lock().is_none() => {}
@@ -733,6 +747,9 @@ fn converse(app: &AppHandle, kind: Kind) -> AppResult<()> {
                     emit(app, "heard", Value::Null);
                 }
             }
+        }
+        if told {
+            *st.room.lock() = (c.mic.clone(), call.room());
         }
         // Niveau du micro : inutile si personne ne le voit.
         let l = audio::meter(&raw);

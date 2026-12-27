@@ -157,8 +157,12 @@ pub fn rest(app: &AppHandle) {
     }
 }
 
+/// Dernier affichage sans la main : une fenêtre toute neuve signale alors qu'elle la perd, sans l'avoir eue.
+static REVEALED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
 /// Affiche la barre au premier plan, sans lui donner la main.
 fn reveal(w: &WebviewWindow) {
+    *REVEALED.lock() = Some(std::time::Instant::now());
     #[cfg(windows)]
     if let Ok(h) = w.hwnd() {
         crate::desktop::show_inactive(h.0 as isize);
@@ -201,6 +205,9 @@ fn fit(w: &WebviewWindow, size: LogicalSize<f64>) {
 
 /// Clic ailleurs : on range la barre, sauf si le focus n'a fait que changer à l'intérieur.
 pub fn on_blur(app: &AppHandle) {
+    if REVEALED.lock().is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(2500)) {
+        return;
+    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;

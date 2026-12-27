@@ -126,7 +126,7 @@ impl Prepared {
     }
     /// Une seule action : sa phrase, puis la question.
     fn ask(p: Plan) -> Self {
-        Self::one(format!("{} {}", p.said, p.ask), p)
+        Self::one(format!("{} {}", p.said, p.ask).trim(), p)
     }
 }
 
@@ -575,6 +575,9 @@ fn with_app(app: &AppHandle, name: &str) -> Result<Vec<pc::Running>, Prepared> {
         if all.iter().all(|a| a.len() == 1) {
             list = all.into_iter().flatten().collect();
         }
+    }
+    if list.is_empty() && ["jeu", "partie"].contains(&norm(name).as_str()) {
+        return Err(Prepared::say("Les jeux, je n'y touche jamais : les protections anti-triche n'aiment pas ça."));
     }
     if list.is_empty() {
         return Err(Prepared::say(if name.is_empty() { "Je ne vois aucune fenêtre ouverte.".to_string() } else { format!("{} n'est pas ouvert.", capital(name)) }));

@@ -99,6 +99,14 @@ pub struct Call {
     recent: VecDeque<f32>,
 }
 
+#[derive(Clone, Default)]
+pub struct Room {
+    spoke: usize,
+    caught: usize,
+    echoes: VecDeque<f32>,
+    levels: VecDeque<f32>,
+}
+
 fn keep(list: &mut VecDeque<f32>, x: f32, most: usize) {
     list.push_back(x);
     if list.len() > most {
@@ -157,6 +165,14 @@ impl Call {
         }
     }
 
+    /// Ce qu'on a appris de la pièce (casque ou haut-parleurs, force des voix), pour la prochaine fois.
+    pub fn room(&self) -> Room {
+        Room { spoke: self.spoke, caught: self.caught, echoes: self.echoes.clone(), levels: self.levels.clone() }
+    }
+    pub fn enter(&mut self, r: Room) {
+        (self.spoke, self.caught, self.echoes, self.levels) = (r.spoke, r.caught, r.echoes, r.levels);
+    }
+
     /// Oublie la phrase en cours.
     fn clear(&mut self) {
         self.clip = vec![];
@@ -179,7 +195,7 @@ impl Call {
 
     /// Au casque : le micro n'entend rien quand Jarvis parle. Une voix est donc celle de quelqu'un.
     fn headset(&self) -> bool {
-        self.spoke >= 25 && self.caught * 10 < self.spoke
+        self.spoke >= 70 && self.caught * 10 < self.spoke
     }
 
     fn last(&mut self, len: usize) {
@@ -321,11 +337,14 @@ impl Call {
         self.waited = std::time::Duration::from_millis(self.quiet as u64 * 1000 / RATE as u64) + std::time::Duration::from_secs_f32(SILENCE);
         self.clear();
         let mut text = heard::after_wake(&text).filter(|t| !t.is_empty()).unwrap_or(text);
-        if let Some(script) = over.filter(|_| echo) {
-            if is_echo(&text, &script) {
+        if let Some(script) = over {
+            // Ses propres mots, revenus par le micro : même si l'on ne sait pas encore s'il y a un casque.
+            if is_echo(&text, &script) && !self.headset() {
                 return Step::Silence;
             }
-            text = without_echo(&text, &script);
+            if echo {
+                text = without_echo(&text, &script);
+            }
         }
         if only_stop(&text) {
             // S'il attendait une réponse, « stop » veut dire « non » ; « attends » lui demande de patienter.

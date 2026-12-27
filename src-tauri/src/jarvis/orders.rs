@@ -344,7 +344,9 @@ fn window(r: &Raw) -> Option<Request> {
     let front = app_name(&name).is_empty();
     // « Ferme tout » serait trop risqué, et « ferme les yeux » n'est pas une application.
     let odd = ["tout", "yeux", "porte", "bouche", "suivant", "suivante", "precedent", "precedente", "autre chose"].iter().any(|w| norm(&name).split_whitespace().any(|x| x == *w));
-    (front || !(odd || elsewhere(&app_name(&name)))).then(|| Request::Window { name: app_name(&name), act })
+    // « Ferme le jeu » est compris, pour pouvoir expliquer pourquoi c'est non.
+    let game = norm(&name).split_whitespace().any(|w| w == "jeu");
+    (front || game || !(odd || elsewhere(&app_name(&name)))).then(|| Request::Window { name: app_name(&name), act })
 }
 
 #[cfg(test)]
@@ -381,6 +383,7 @@ mod tests {
             ("Montre-moi le bureau", Request::Desktop(true)),
             ("Range toutes les fenêtres", Request::Desktop(true)),
             ("Remets les fenêtres", Request::Desktop(false)),
+            ("Ferme le jeu", window("jeu", Move::Close)),
         ] {
             assert_eq!(one(q), want, "{q}");
         }

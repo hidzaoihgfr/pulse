@@ -283,22 +283,36 @@ mod ui {
             let e = a.GetFocusedElement().ok()?;
             let kind = e.CurrentControlType().ok()?;
             let mine = pids.contains(&(e.CurrentProcessId().ok()? as u32));
-            (mine && [UIA_EditControlTypeId, UIA_DocumentControlTypeId, UIA_ComboBoxControlTypeId].contains(&kind)).then(|| e.CurrentName().map(|n| n.to_string()).unwrap_or_default())
+            (mine && [UIA_EditControlTypeId, UIA_DocumentControlTypeId, UIA_ComboBoxControlTypeId].contains(&kind) && is_writable(&e)).then(|| e.CurrentName().map(|n| n.to_string()).unwrap_or_default())
         }
     }
 
-    /// Donne le clavier au premier champ de texte visible de la fenêtre.
-    unsafe fn focus_field(a: &IUIAutomation, hwnd: isize) -> Option<()> {
+    /// Une page web est aussi un « document », mais on n'y écrit pas : les lettres y seraient des raccourcis.
+    unsafe fn is_writable(e: &IUIAutomationElement) -> bool {
+        !e.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).and_then(|p| p.CurrentIsReadOnly()).map(|b| b.as_bool()).unwrap_or(false)
+    }
+
+    /// Donne le clavier au plus grand champ de texte de la fenêtre, et vérifie qu'il l'a pris.
+    unsafe fn focus_field(a: &IUIAutomation, hwnd: isize, pids: &HashSet<u32>) -> Option<()> {
+        let size = |e: &IUIAutomationElement| e.CurrentBoundingRectangle().map(|r| (r.right - r.left) as i64 * (r.bottom - r.top) as i64).unwrap_or(0);
         let root = a.ElementFromHandle(HWND(hwnd as *mut _)).ok()?;
-        for kind in [UIA_DocumentControlTypeId, UIA_EditControlTypeId] {
-            let want = a.CreatePropertyCondition(UIA_ControlTypePropertyId, &windows::core::VARIANT::from(kind.0 as i32)).ok()?;
-            if let Ok(e) = root.FindFirst(TreeScope_Descendants, &want) {
-                if e.SetFocus().is_ok() {
-                    return Some(());
+        let mut best: Option<(i64, IUIAutomationElement)> = None;
+        for kind in [UIA_EditControlTypeId, UIA_DocumentControlTypeId] {
+            let want = a.CreatePropertyCondition(UIA_ControlTypePropertyId, &windows::core::VARIANT::from(kind.0)).ok()?;
+            let Ok(all) = root.FindAll(TreeScope_Descendants, &want) else { continue };
+            for i in 0..all.Length().unwrap_or(0).min(60) {
+                let Ok(e) = all.GetElement(i) else { continue };
+                let n = size(&e);
+                if n > best.as_ref().map(|b| b.0).unwrap_or(0) && is_writable(&e) {
+                    best = Some((n, e));
                 }
             }
         }
-        None
+        best?.1.SetFocus().ok()?;
+        (0..12).find_map(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            focused(pids).map(|_| ())
+        })
     }
 
     fn send(list: &[INPUT]) -> bool {
@@ -336,7 +350,7 @@ mod ui {
             return Err(AppError::msg("Une autre fenêtre a pris la main : je n'écris rien."));
         }
         let pid: HashSet<u32> = desktop::list_windows().into_iter().filter(|w| w.hwnd == hwnd).map(|w| w.pid).collect();
-        if focused(&pid).is_none() && unsafe { focus_field(&a, hwnd) }.is_none() {
+        if focused(&pid).is_none() && unsafe { focus_field(&a, hwnd, &pid) }.is_none() {
             return Err(AppError::msg("Je ne vois pas où écrire dans cette fenêtre."));
         }
         let list: Vec<INPUT> = text.encode_utf16().flat_map(|u| [key(VIRTUAL_KEY(0), u, KEYEVENTF_UNICODE), key(VIRTUAL_KEY(0), u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)]).collect();

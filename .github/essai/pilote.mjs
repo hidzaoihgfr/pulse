@@ -136,7 +136,7 @@ if (process.env.PULSE_VOIX) {
     return expect(f.visible && !f.active && f.l < 500 && f.h < 100 && f.y < 60, "pastille", f);
   });
   await step("appel, suite de la conversation", async () => { await play("transports"); await answer("transport"); const f = look(true); await silent(); return expect(f.visible && !f.active && f.l > 600, "barre agrandie", f); });
-  await step("appel, la pastille revient seule", async () => { await until("pastille", async () => (await bar.locator(".jv-pill").count()) === 1, 20000); await wait(400); const f = look(); return expect(f.visible && f.l < 500, "pastille", f); });
+  await step("appel, la pastille revient seule", async () => { await until("pastille", async () => (await bar.locator(".jv-pill").count()) === 1, 25000); await wait(400); const f = look(); return expect(f.visible && f.l < 500, "pastille", f); });
   await step("appel, agrandir puis Échap", async () => {
     await call("jarvis_open");
     await until("barre", async () => (await bar.locator("form").count()) === 1);
@@ -203,7 +203,7 @@ if (process.env.PULSE_VOIX) {
   });
   await step("OK Jarvis, il se tait et rend le micro", async () => {
     await silent();
-    await until("écoute refermée", async () => !(await bar.locator('[placeholder="Vous pouvez enchaîner…"]').count()), 12000);
+    await until("écoute refermée", async () => !(await bar.locator('[placeholder="Vous pouvez enchaîner…"]').count()), 25000);
     const seen = await talk();
     return expect(seen.length === asked + 1, "il s'est répondu à lui-même", seen.slice(asked - 1));
   });

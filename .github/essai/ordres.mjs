@@ -90,7 +90,8 @@ await step("bouton risqué, il attend un clic", async () => {
 await step("bouton absent", async () => { const a = await ask("clique sur Tartiflette dans Atelier"); return need(a.text.includes("Je ne vois pas"), a.text); });
 await step("écrire dans une application", async () => {
   const a = await ask("écris bonjour tout le monde dans Atelier");
-  const text = execFileSync("powershell", ["-NoProfile", "-Command", `[Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; $r=[Windows.Automation.AutomationElement]::RootElement; $w=$r.FindFirst('Children',(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ProcessIdProperty,(Get-Process Atelier).Id))); $e=$w.FindFirst('Descendants',(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Edit))); $e.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value`], { encoding: "utf8" }).trim();
+  await wait(500);
+  const text = readFileSync("atelier.txt", "utf8").trim().split("\n").at(-1).trim();
   return need(text === "Bonjour tout le monde", { dit: a.text, écrit: text });
 });
 await step("à gauche", async () => { const a = await ask("mets Atelier à gauche"); await wait(700); const f = look(titles("Atelier")); return need(f.active && f.x <= 0 && f.l > 400, { a: a.text, f }); });
@@ -121,7 +122,7 @@ await step("la fenêtre d'un jeu n'est jamais touchée", async () => {
   g.on("exit", () => (gone = true));
   await wait(2500);
   const seen = [];
-  for (const q of ["ferme jeu d'essai", "réduis jeu d'essai", "clique sur OK dans jeu d'essai", "ferme la fenêtre"]) seen.push((await ask(q)).text);
+  for (const q of ["ferme jeu d'essai", "réduis jeu d'essai", "clique sur OK dans jeu d'essai", "ferme la fenêtre", "ferme le jeu"]) seen.push((await ask(q)).text);
   await wait(800);
   const alive = !gone;
   g.kill();

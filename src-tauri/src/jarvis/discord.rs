@@ -288,6 +288,15 @@ pub async fn voice(app: &AppHandle, order: &Discord) -> AppResult<String> {
 
 // ---------------- Écrire dans une conversation ----------------
 
+/// Ce résultat du sélecteur est-il cette personne ? « Tom » trouve « Tom92, message privé », mais ni un salon ni « Thomas ».
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_them(item: &str, to: &str) -> bool {
+    let name = item.split([',', '\n']).next().unwrap_or("").trim();
+    let (n, t) = (crate::finance::norm(name), crate::finance::norm(to));
+    let next = n.strip_prefix(&t).map(|r| r.chars().next());
+    !name.starts_with('#') && (score(name, to) > 0.6 || matches!(next, Some(None)) || matches!(next, Some(Some(c)) if !c.is_alphabetic()))
+}
+
 /// Ouvre la conversation d'une personne par le sélecteur rapide de Discord. Chaque étape est vérifiée :
 /// au moindre doute, on s'arrête sans avoir rien tapé dans une autre conversation.
 #[cfg(windows)]
@@ -303,7 +312,7 @@ fn conversation(app: &AppHandle, to: &str) -> AppResult<Option<crate::pc::Runnin
         return Ok(None);
     }
     pc::keys(pc::Key::Control('k'));
-    let switcher = |n: &str| ["selecteur", "switcher", "souhaites", "voulez", "would you like", "rechercher"].iter().any(|k| norm(n).contains(k)) && !norm(n).contains("message");
+    let switcher = |n: &str| ["selecteur", "switcher", "aller ?", "would you like", "rechercher"].iter().any(|k| norm(n).contains(k)) && !norm(n).contains("message");
     let opened = (0..10).any(|_| {
         wait(200);
         pc::focused(&d.pids).is_some_and(|n| switcher(&n))
@@ -315,7 +324,7 @@ fn conversation(app: &AppHandle, to: &str) -> AppResult<Option<crate::pc::Runnin
     pc::type_in(d.windows[0], to)?;
     let found = (0..8).find_map(|_| {
         wait(250);
-        pc::read_items(d.windows[0]).ok()?.into_iter().find(|i| i.split([',', '\n']).next().is_some_and(|n| score(n, to) > 0.6))
+        pc::read_items(d.windows[0]).ok()?.into_iter().find(|i| is_them(i, to))
     });
     let Some(item) = found else {
         pc::keys(pc::Key::Escape);
@@ -453,6 +462,16 @@ mod tests {
     }
     fn join(room: &str, server: &str) -> Discord {
         Discord::Join { room: room.into(), server: server.into() }
+    }
+
+    #[test]
+    fn picks_the_right_person() {
+        for (item, to) in [("Tom", "Tom"), ("Tom92, message privé", "tom"), ("tom_le_boss", "Tom"), ("Léa Martin\nen ligne", "Léa")] {
+            assert!(is_them(item, to), "{item}");
+        }
+        for (item, to) in [("Thomas", "Tom"), ("#tom", "Tom"), ("Général", "Tom"), ("Tommy", "Tom")] {
+            assert!(!is_them(item, to), "{item}");
+        }
     }
 
     #[tokio::test]
