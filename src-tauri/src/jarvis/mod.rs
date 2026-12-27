@@ -547,6 +547,7 @@ where
     let mut corrected = false;
     let mut nudged = false;
     let mut kept = false;
+    let mut boasted = false;
     // Réponse juste, mais qui tutoie : gardée au cas où la réécriture échouerait.
     let mut polite: Option<String> = None;
     for round in 0..7 {
@@ -556,7 +557,7 @@ where
         } else {
             // Une phrase écrite, vérifiée et assez courte est dite sans attendre la suite.
             let mut said = String::new();
-            let sure = |t: &str| allowed.unknown(t).is_empty() && !too_familiar(t) && (!calls.is_empty() || !check::has_number(t));
+            let sure = |t: &str| allowed.unknown(t).is_empty() && !too_familiar(t) && !command::boasts(t) && (!calls.is_empty() || !check::has_number(t));
             let open = !calls.is_empty() || known.is_empty();
             let reply = ai
                 .chat(model, &messages, (round < 4).then_some(&functions), |raw| {
@@ -584,6 +585,15 @@ where
                 if calls.is_empty() && !known.is_empty() {
                     // Question sur les données, mais rien de consulté : on le fait pour elle.
                     pending = known.to_vec();
+                    continue;
+                }
+                if command::boasts(&text) {
+                    // Rien n'a été fait : la fonction, ou une réponse qui ne promet rien.
+                    if std::mem::replace(&mut boasted, true) {
+                        return Err(Failure::Order(None));
+                    }
+                    messages.push(json!({ "role": "assistant", "content": text }));
+                    messages.push(json!({ "role": "user", "content": "Vérification automatique : tu annonces une action, mais rien n'a été fait. Appelle la fonction « agir », ou réponds sans annoncer d'action." }));
                     continue;
                 }
                 // Chiffres repris de la conversation sans consultation : ils peuvent répondre à une autre question.
@@ -1670,6 +1680,12 @@ mod tests {
             };
             assert!(ok, "{said}");
         }
+        // Une action annoncée mais pas faite : l'IA doit l'appeler, sinon Jarvis dit qu'il ne sait pas faire.
+        let act = json!({ "message": { "content": "", "tool_calls": [{ "function": { "name": "agir", "arguments": { "action": "volume_monter" } } }] } });
+        let (r, _) = ask("aide-moi un peu là", vec![says("Je lève le volume. Ça devrait être mieux."), act], vec![]).await;
+        assert!(matches!(r, Err(Failure::Order(Some(command::Request::Media(command::MediaAsk::Louder(_)))))));
+        let (r, _) = ask("aide-moi un peu là", vec![says("Je mets un thème sombre."), says("C'est fait, j'ai mis le thème sombre.")], vec![]).await;
+        assert!(matches!(r, Err(Failure::Order(None))));
         let (r, _) = ask("commande une pizza", vec![order(json!({ "action": "impossible" }))], vec![]).await;
         assert!(matches!(r, Err(Failure::Order(None))));
         // Pas un ordre, finalement : il répond.

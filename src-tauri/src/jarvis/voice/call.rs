@@ -498,7 +498,9 @@ fn interrupts(text: &str, script: &str, asking: bool, done: bool, louder: bool) 
         return Voice::Fine;
     }
     let (other, all) = foreign(&heard.join(" "), script);
-    if other >= 2 && other * 2 >= all { Voice::Likely } else { Voice::Fine }
+    // « Et en transports ? », dit sur ses derniers mots : une demande entière, avec un mot qu'il n'a pas dit, suffit.
+    let whole = done && other >= 1 && !is_echo(text, script) && crate::jarvis::is_clear(text);
+    if (other >= 2 && other * 2 >= all) || whole { Voice::Likely } else { Voice::Fine }
 }
 
 /// Retire du début les mots de Jarvis, jusqu'au premier qui n'est pas de lui.
@@ -565,7 +567,7 @@ mod tests {
         for t in ["Vous avez dépensé 74 euros 50 en restaurants.", "En restaurant ce mois-ci, soit quatorze", "Avait dépensé", "de plus que le mois dernier", "Dépenser 74,50 euros en restaurants, ce moi ci"] {
             assert!(is_echo(t, SCRIPT) && fine(t, SCRIPT, false, true, true), "{t}");
         }
-        for t in ["Attends.", "Atten stop.", "Stop, stop.", "Non, je voulais dire en transport.", "Jarvis ?", "Et le pétrole, il a monté ?", "dépensé 74 euros Attends attends"] {
+        for t in ["Attends.", "Atten stop.", "Stop, stop.", "Non, je voulais dire en transport.", "Jarvis ?", "Et le pétrole, il a monté ?", "dépensé 74 euros Attends attends", "Et en transport.", "Musique suivante"] {
             assert!(!fine(t, SCRIPT, false, true, true), "{t}");
         }
         // On acquiesce sans l'interrompre ; mais « oui » répond à sa question.

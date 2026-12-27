@@ -958,6 +958,13 @@ pub fn meant(text: &str, today: NaiveDate) -> Option<Request> {
     parse(phrase, today).pop()
 }
 
+/// L'IA annonce-t-elle une action ? Écrire « Je monte le volume » ne monte rien : seule la fonction agit.
+pub fn boasts(text: &str) -> bool {
+    re!(DOES, r"\bje (?:vous |l |le |la |les |t )*(?:mets|monte|leve|baisse|coupe|lance|relance|ouvre|ferme|ajoute|supprime|efface|envoie|active|desactive|eteins|allume|regle|programme|reserve|commande|appelle|augmente|diminue|remets|rallume|enregistre)\b|\bj ai (?:mis|monte|leve|baisse|coupe|lance|relance|ouvert|ferme|ajoute|supprime|efface|envoye|active|desactive|eteint|allume|regle|programme|reserve|commande|augmente|diminue|remis|rallume|enregistre)\b|\bc est fait\b");
+    let t: String = norm(text).chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
+    DOES.is_match(&t.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
 /// Consigne donnée à l'IA locale quand Pulse n'a pas compris la phrase.
 pub const ROUTER: &str = "Tu devines ce que veut l'utilisateur d'une application de bureau (finances, agenda, musique, réglages). \
 Choisis une seule action. Si la phrase est une question, une remarque ou une demande d'information, action = \"question\". \

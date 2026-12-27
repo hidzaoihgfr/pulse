@@ -89,7 +89,7 @@ if (process.env.PULSE_VOIX) {
   };
   const talk = () => bar.locator(".jv-turn").evaluateAll((l) => l.map((x) => [x.querySelector(".jv-question")?.textContent, x.querySelector(".jv-answer p")?.textContent].join(" -> ")));
   const answer = (word) => until(word, async () => (await talk()).at(-1)?.includes(word));
-  const silent = () => until("silence", async () => !(await bar.locator("text=/Jarvis parle/").count()) && !(await bar.locator('[placeholder="Jarvis parle…"]').count()));
+  const silent = () => until("silence", async () => !(await bar.locator("text=/Jarvis parle/").count()) && !(await bar.locator('[placeholder="Jarvis parle…"]').count()) && !(await speaks()));
   const speaks = async () => (await bar.locator("text=/Couper la voix/").count()) > 0;
   const expect = (ok, what, seen) => {
     if (!ok) throw new Error(what + " : " + JSON.stringify(seen));
