@@ -878,10 +878,22 @@ pub fn execute(app: &AppHandle, op: &Op) -> AppResult<(String, Option<Undo>)> {
             ((if *on { "Je rappelle le deuxième écran." } else { "Le deuxième écran est coupé." }).into(), Some(Undo::Op(Box::new(Op::Echo(!on)))))
         }
         Op::Discord(d) => {
-            let text = match d {
-                Discord::Write { to, text } => discord::write(app, to, text)?,
-                Discord::Call(to) => discord::call(app, to)?,
-                d => tauri::async_runtime::block_on(discord::voice(app, d))?,
+            let r = match d {
+                Discord::Write { to, text } => discord::write(app, to, text),
+                Discord::Call(to) => discord::call(app, to),
+                d => tauri::async_runtime::block_on(discord::voice(app, d)),
+            };
+            let text = match r {
+                Ok(t) => t,
+                // Fermé : autant l'ouvrir. La suite attend qu'il soit prêt, donc une seconde demande.
+                Err(e) if discord::is_linked(&app.state::<Db>()) || !matches!(d, Discord::Join { .. } | Discord::Leave | Discord::Mute(_) | Discord::Deafen(_)) => {
+                    let mut found = launcher::find(app, "Discord");
+                    if found.len() != 1 || !pc::find("Discord").is_empty() || launcher::open(&found.remove(0)).is_err() {
+                        return Err(e);
+                    }
+                    return Ok(("J'ouvre Discord. Redites-le-moi dans un instant.".into(), None));
+                }
+                Err(e) => return Err(e),
             };
             let back = match d {
                 Discord::Mute(on) => Some(Discord::Mute(!on)),

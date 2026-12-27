@@ -142,13 +142,32 @@ async fn rooms<S: AsyncRead + AsyncWrite + Unpin>(w: &mut Wire<S>, room: &str, s
         list.retain(|g| best > 0.5 && score(&g.1, server) >= best - 0.01);
     }
     let mut found: Vec<(f32, Room)> = vec![];
+    let mut all: Vec<Room> = vec![];
     for (id, name) in list.into_iter().take(60) {
         let c = w.ask("GET_CHANNELS", json!({ "guild_id": id }), 8).await?;
         for x in c["channels"].as_array().into_iter().flatten().filter(|x| matches!(x["type"].as_i64(), Some(2 | 13))) {
             let (Some(cid), Some(cname)) = (x["id"].as_str(), x["name"].as_str()) else { continue };
             let s = if room.is_empty() { 1.0 } else { score(cname, room) };
+            let r = Room { id: cid.into(), name: cname.into(), server: name.clone() };
             if s > 0.5 {
-                found.push((s, Room { id: cid.into(), name: cname.into(), server: name.clone() }));
+                found.push((s, r));
+            } else {
+                all.push(r);
+            }
+        }
+    }
+    // « Rejoins la voc de Tom » : aucun salon ne porte ce nom, mais Tom est peut-être dans l'un d'eux.
+    if found.is_empty() {
+        for r in all.into_iter().take(80) {
+            // Un salon réservé refuse : on passe au suivant.
+            let c = match w.ask("GET_CHANNEL", json!({ "channel_id": r.id }), 8).await {
+                Ok(c) => c,
+                Err(Fault::Refused(..)) => continue,
+                Err(e) => return Err(e),
+            };
+            let here = c["voice_states"].as_array().into_iter().flatten().any(|s| [&s["nick"], &s["user"]["global_name"], &s["user"]["username"]].into_iter().filter_map(Value::as_str).any(|n| is_them(n, room)));
+            if here {
+                return Ok(vec![r]);
             }
         }
     }
@@ -289,7 +308,6 @@ pub async fn voice(app: &AppHandle, order: &Discord) -> AppResult<String> {
 // ---------------- Écrire dans une conversation ----------------
 
 /// Ce résultat du sélecteur est-il cette personne ? « Tom » trouve « Tom92, message privé », mais ni un salon ni « Thomas ».
-#[cfg_attr(not(windows), allow(dead_code))]
 fn is_them(item: &str, to: &str) -> bool {
     let name = item.split([',', '\n']).next().unwrap_or("").trim();
     let (n, t) = (crate::finance::norm(name), crate::finance::norm(to));
@@ -442,6 +460,7 @@ mod tests {
                 ("GET_GUILDS", _) => json!({ "guilds": [{ "id": "1", "name": "Les Potes" }, { "id": "2", "name": "Boulot" }] }),
                 ("GET_CHANNELS", Some("1")) => json!({ "channels": [voice("10", "Général"), voice("11", "Détente 🎮"), { "id": "12", "name": "général", "type": 0 }] }),
                 ("GET_CHANNELS", _) => json!({ "channels": [voice("20", "Général")] }),
+                ("GET_CHANNEL", _) if v["args"]["channel_id"] == "11" => json!({ "id": "11", "voice_states": [{ "nick": "Léa", "user": { "username": "lea_77" } }] }),
                 _ => json!({}),
             };
             // Une nouvelle sans rapport, au milieu.
@@ -488,6 +507,8 @@ mod tests {
         assert_eq!(r.unwrap().0, "Vous êtes dans Général.");
         assert_eq!(seen.last().unwrap()["args"]["channel_id"], "10");
         assert!(order(join("Tartiflette", ""), None).await.0.unwrap().0.contains("Je ne trouve pas"));
+        // Le salon où se trouve quelqu'un.
+        assert_eq!(order(join("Léa", ""), None).await.0.unwrap().0, "Vous êtes dans Détente 🎮.");
         // Sans nom : le dernier rejoint.
         assert_eq!(order(join("", ""), Some(("11".into(), "Détente".into()))).await.1.last().unwrap()["args"]["channel_id"], "11");
     }

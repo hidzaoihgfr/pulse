@@ -243,6 +243,9 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
         return { ...base, by: "pulse", note: null, text: "À la une : Une trêve de Noël en discussion en Ukraine. Verglas : quatre départements en vigilance jaune. Les Françaises championnes d'Europe de handball.",
           sources: [{ title: "franceinfo : Une trêve de Noël en discussion en Ukraine", url: "https://www.franceinfo.fr/a" }, { title: "franceinfo : Verglas : quatre départements en vigilance jaune", url: "https://www.franceinfo.fr/b" }],
           blocks: [block("Actualité à la une", [], { excerpt: "1. Une trêve de Noël en discussion en Ukraine\nLes négociations reprennent lundi, avec un échange de prisonniers au programme.\n\n2. Verglas : quatre départements en vigilance jaune\nPrudence sur les routes du quart nord-est." })] } as T;
+      if (/^mode /i.test(a.question)) return { ...base, by: "pulse", note: null, blocks: [], text: "Mode jeu, c'est parti.", undo: "u1", done: true } as T;
+      if (/adore/i.test(a.question))
+        return { ...base, by: "ai", note: null, blocks: [], text: "Bon choix. Je vous en mets ?", kept: { id: 9, kind: "gout", text: "J'adore le rap français", source: "entendu", at: Date.now() / 1000 } } as T;
       if (/th[eè]me/i.test(a.question)) return { ...base, by: "pulse", note: null, blocks: [], text: "C'est fait.", undo: "u1" } as T;
       if (/supprime/i.test(a.question))
         return { ...base, by: "pulse", note: null, blocks: [], text: "J'en vois plusieurs. Laquelle je supprime ?", exclusive: true, actions: [

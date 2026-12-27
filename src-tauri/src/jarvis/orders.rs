@@ -431,6 +431,7 @@ mod tests {
             ("Rejoins la voc Détente sur le serveur des Potes", join("Détente", "des Potes")),
             ("Connecte-moi au salon Gaming", join("Gaming", "")),
             ("Rejoins le vocal", join("", "")),
+            ("Rejoins la voc de Tom", join("Tom", "")),
             ("Quitte le vocal", Discord::Leave),
             ("Appelle Tom sur Discord", Discord::Call("Tom".into())),
             ("Rejoins l'appel de Léa", Discord::Call("Léa".into())),

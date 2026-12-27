@@ -37,6 +37,8 @@ const LEAD: usize = 7 * BLOCK;
 const BURST: usize = secs(75);
 /// Une phrase cinq fois moins forte que d'habitude vient d'ailleurs (chanson, télévision, autre pièce).
 const FAR: f32 = 0.2;
+/// Hors appel, personne n'a dit qu'il parlait encore : une chanson ou une vidéo ne doit pas passer pour lui.
+const FAR_AFTER: f32 = 0.35;
 
 #[derive(Debug, PartialEq)]
 pub enum Step {
@@ -95,6 +97,7 @@ pub struct Call {
     /// Niveau de sa voix dans le micro, puis celui des phrases qu'on lui dit : les dernières fois.
     echoes: VecDeque<f32>,
     levels: VecDeque<f32>,
+    far: f32,
     /// Niveau des trois derniers blocs.
     recent: VecDeque<f32>,
 }
@@ -154,12 +157,14 @@ impl Call {
             caught: 0,
             echoes: VecDeque::new(),
             levels: VecDeque::new(),
+            far: FAR,
             recent: VecDeque::new(),
         })
     }
 
     /// Niveau de la question qui a ouvert la conversation : une voix bien plus lointaine n'est pas la même personne.
     pub fn expect(&mut self, level: f32) {
+        self.far = FAR_AFTER;
         if level > 0.0 {
             (0..2).for_each(|_| keep(&mut self.levels, level, 6));
         }
@@ -365,7 +370,7 @@ impl Call {
     fn is_far(&mut self, level: f32) -> bool {
         let mut v: Vec<f32> = self.levels.iter().copied().collect();
         v.sort_by(|a, b| b.total_cmp(a));
-        let far = v.get(1).map(|usual| level < usual * FAR).unwrap_or(false);
+        let far = v.get(1).map(|usual| level < usual * self.far).unwrap_or(false);
         if far {
             // Quelqu'un qui s'est éloigné du micro finit par être entendu.
             self.levels.iter_mut().for_each(|x| *x *= 0.85);
