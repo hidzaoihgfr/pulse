@@ -691,7 +691,12 @@ fn converse(app: &AppHandle, kind: Kind) -> AppResult<()> {
             let at = heard.checked_sub(late).unwrap_or(heard);
             let script = saying(&st, at);
             told |= script.is_some();
-            match call.feed(block, call::Moment { script: script.as_deref(), asking: super::is_waiting(app) }, hear) {
+            let step = call.feed(block, call::Moment { script: script.as_deref(), asking: super::is_waiting(app) }, hear);
+            #[cfg(feature = "essai")]
+            if step != call::Step::Nothing {
+                eprintln!("ÉCOUTE : {step:?}");
+            }
+            match step {
                 call::Step::Nothing => {}
                 call::Step::Soften | call::Step::Restore if st.player.lock().is_none() => {}
                 s @ (call::Step::Soften | call::Step::Restore) => {
@@ -724,7 +729,9 @@ fn converse(app: &AppHandle, kind: Kind) -> AppResult<()> {
                     duck(app, true);
                 }
                 // Hors appel, deux mots sans rapport ne lui étaient sans doute pas adressés.
-                call::Step::Said(q) if !calling && !crate::jarvis::is_waiting(app) && !crate::jarvis::is_clear(&q) && !q.to_lowercase().contains("jarvis") && q.split_whitespace().count() < 3 => {
+                call::Step::Said(q) if !calling && !crate::jarvis::is_for_him(app, &q) => {
+                    #[cfg(feature = "essai")]
+                    eprintln!("ÉCOUTE : « {q} » n'était pas pour lui");
                     st.talking.store(false, Ordering::Relaxed);
                     duck(app, false);
                 }

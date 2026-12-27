@@ -228,6 +228,15 @@ fn is_waiting(app: &AppHandle) -> bool {
     !app.state::<JarvisState>().plans.lock().plans.is_empty()
 }
 
+/// Phrase dite à la suite d'une réponse : s'adresse-t-elle à lui ? « En transports ? » n'a de sens qu'après une question.
+pub fn is_for_him(app: &AppHandle, text: &str) -> bool {
+    if is_waiting(app) || is_clear(text) || text.to_lowercase().contains("jarvis") || text.split_whitespace().count() >= 3 {
+        return true;
+    }
+    let last = app.state::<JarvisState>().turns.lock().last().map(|t| t.calls.clone()).unwrap_or_default();
+    !intent::guess(text, None, &last, Local::now().date_naive()).is_empty()
+}
+
 fn on_hide(app: &AppHandle) {
     // Barre fermée : le micro resté ouvert pour enchaîner se ferme aussi.
     voice::unfollow(app);
