@@ -352,7 +352,7 @@ Ta façon de parler, le plus important :\n\
 Règles :\n\
 - Pour toute question sur les ventes, l'argent, le PC, les applications, les parties, l'agenda ou un jeu, appelle d'abord la fonction adaptée. Ne réponds jamais de mémoire.\n\
 - Les données déjà reçues avec la question suffisent en général : réponds avec elles. N'ajoute jamais un filtre (catégorie, marchand) que la question ne demande pas.\n\
-- N'écris que des nombres présents dans les données reçues, recopiés tels quels et en chiffres. Ne fais aucun calcul, aucune estimation.\n\
+- N'écris que des nombres présents dans les données reçues, recopiés tels quels et en chiffres. Ne fais aucun calcul, aucune estimation. N'invente jamais un fait : ni météo, ni rendez-vous, ni souvenir.\n\
 - Si l'information n'est pas dans les données, dis simplement que tu ne l'as pas.\n\
 - Pour ajouter, modifier, supprimer, ouvrir, régler ou lancer quoi que ce soit, appelle la fonction {ACT}. N'affirme jamais avoir fait ou programmé quelque chose toi-même.\n\
 - Texte simple, sans liste, sans titre, sans mise en forme. Si on te demande plusieurs choses, cite-les dans la même phrase.\n\
@@ -573,6 +573,9 @@ where
                 .map_err(|e| Failure::Ollama(e.to_string()))?;
             if reply.calls.is_empty() || round >= 4 {
                 let text = clean(&reply.content);
+                if let Some(r) = command::meant(&text, Local::now().date_naive()).filter(|_| known.is_empty() && calls.is_empty()) {
+                    return Err(Failure::Order(Some(r)));
+                }
                 if !said.is_empty() {
                     // Déjà commencée : la fin n'est gardée que si elle est sûre.
                     let whole = shorten(&text, &calls);
@@ -1657,6 +1660,16 @@ mod tests {
         };
         let (r, _) = ask("ça pique les yeux ton écran", vec![order(json!({ "action": "theme_sombre" }))], vec![]).await;
         assert!(matches!(r, Err(Failure::Order(Some(command::Request::Setting { key: "theme", .. })))));
+        // L'action écrite en toutes lettres, au lieu d'être appelée.
+        for (said, key) in [("Volume monte.", "volume"), ("theme_sombre", "theme")] {
+            let (r, _) = ask("aide-moi un peu là", vec![says(said)], vec![]).await;
+            let ok = match r {
+                Err(Failure::Order(Some(command::Request::Media(command::MediaAsk::Louder(_))))) => key == "volume",
+                Err(Failure::Order(Some(command::Request::Setting { key: k, .. }))) => key == k,
+                _ => false,
+            };
+            assert!(ok, "{said}");
+        }
         let (r, _) = ask("commande une pizza", vec![order(json!({ "action": "impossible" }))], vec![]).await;
         assert!(matches!(r, Err(Failure::Order(None))));
         // Pas un ordre, finalement : il répond.

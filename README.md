@@ -86,7 +86,7 @@ Top 5 par processeur, mémoire ou carte graphique, regroupé par application (me
 
 ### Jarvis (assistant)
 **Alt + J** ouvre une barre au-dessus des autres fenêtres, même quand Pulse est caché.
-- **Principe** : Pulse calcule, l'IA rédige. L'IA locale ([Ollama](https://ollama.com), `qwen3:8b` conseillé pour 8 Go de mémoire vidéo) choisit une consultation, reçoit des chiffres déjà mis en forme, puis chaque nombre de sa réponse est comparé aux données. En cas d'écart répété, Pulse répond lui-même.
+- **Principe** : Pulse calcule, l'IA rédige. L'IA locale ([Ollama](https://ollama.com), `ministral-3:8b` conseillé, `qwen3:8b` plus léger, pour 8 Go de mémoire vidéo) choisit une consultation, reçoit des chiffres déjà mis en forme, puis chaque nombre de sa réponse est comparé aux données. En cas d'écart répété, Pulse répond lui-même.
 - **Façon de parler** : une phrase, deux au plus (trois pour un résumé), dans des mots de tous les jours et en vouvoyant. Le reste est derrière « Détails ». Pulse raccourcit et corrige lui-même le tutoiement ; un essai avec une vraie IA est prévu (`PULSE_TEST_OLLAMA=qwen3:8b cargo test speaks_naturally -- --nocapture`).
 - **Vitesse** : une question simple sur les données est répondue par Pulse lui-même. Sinon, l'IA écrit au fil de l'eau et chaque phrase est vérifiée puis dite sans attendre la suivante. Les consignes ne changent pas d'une question à l'autre, et sont lues à l'avance dès que la barre s'ouvre. La connexion à ElevenLabs s'ouvre pendant que la question se pose, et les formules courantes sont gardées sur le disque avec la voix choisie (`voix/repliques`).
 - **Sans IA** (partie en cours, Ollama fermé) : les questions courantes sont comprises par des règles simples.

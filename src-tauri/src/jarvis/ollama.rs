@@ -6,7 +6,7 @@ use std::time::Duration;
 
 pub const URL: &str = "http://127.0.0.1:11434";
 /// Modèles conseillés pour 8 Go de mémoire vidéo, du préféré au plus léger.
-pub const SUGGESTED: &[(&str, &str)] = &[("qwen3:8b", "5,2 Go, le plus fiable"), ("qwen3:4b", "2,5 Go, plus rapide et plus léger")];
+pub const SUGGESTED: &[(&str, &str)] = &[("ministral-3:8b", "6 Go, de loin le plus naturel en français"), ("qwen3:8b", "5,2 Go, un peu plus léger"), ("qwen3:4b", "2,5 Go, pour une petite carte graphique")];
 /// Contexte réduit : assez pour une question et ses données, sans déborder de la carte graphique.
 const CONTEXT: u32 = 6144;
 /// Une partie qui commence le décharge aussitôt : ce délai ne vaut que sur le bureau.

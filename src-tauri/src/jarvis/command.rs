@@ -946,6 +946,18 @@ const INTENTS: &[(&str, &str)] = &[
     ("annuler_derniere_action", "annule"),
 ];
 
+/// Certaines IA écrivent le nom de l'action (« Volume monter. ») au lieu d'appeler la fonction : c'était bien un ordre.
+pub fn meant(text: &str, today: NaiveDate) -> Option<Request> {
+    let t = norm(text);
+    let said: Vec<&str> = t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let root = |w: &str| w.chars().take(5).collect::<String>();
+    let (_, phrase) = INTENTS.iter().find(|(k, _)| {
+        let key: Vec<&str> = k.split('_').collect();
+        said.len() == key.len() && said.iter().zip(&key).all(|(a, b)| root(a) == root(b))
+    })?;
+    parse(phrase, today).pop()
+}
+
 /// Consigne donnée à l'IA locale quand Pulse n'a pas compris la phrase.
 pub const ROUTER: &str = "Tu devines ce que veut l'utilisateur d'une application de bureau (finances, agenda, musique, réglages). \
 Choisis une seule action. Si la phrase est une question, une remarque ou une demande d'information, action = \"question\". \

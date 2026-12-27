@@ -5,7 +5,7 @@ Une version : `## numéro | date | titre`, puis une ligne par nouveauté.
 
 ## 2.0.0 | 2026-12-27 | Jarvis change de dimension
 - Il répond presque sans attente : il commence à parler pendant qu'il réfléchit encore, et vous pouvez le couper en parlant, ou enchaîner sans redire « OK Jarvis ».
-- Il parle plus naturellement, ne répète plus les mêmes formules, et baisse la voix le soir.
+- Il parle plus naturellement, ne répète plus les mêmes formules, et baisse la voix le soir. Une nouvelle IA, bien plus à l'aise en français, est à télécharger dans Paramètres, Jarvis (6 Go).
 - Il se souvient de vos goûts, de vos jeux, de vos projets et de vos habitudes. Tout reste sur ce PC, dans Paramètres, Mémoire, où chaque souvenir s'efface d'un clic.
 - Les modes : « mode jeu » règle la musique, le volume et le fond d'écran d'un coup. « Quitte le mode jeu », et tout redevient comme avant. Créez les vôtres dans Paramètres, Modes, ou à la voix.
 - Il pilote vos applications : « ferme Discord », « mets Chrome à 30 % », « range toutes les fenêtres », « clique sur Suivant ». Jamais celles d'un jeu.
