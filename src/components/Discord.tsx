@@ -35,7 +35,7 @@ export function DiscordConnect() {
       await invoke("discord_link", { clientId: id, secret: secret || null });
       setSecret("");
       setOpen(false);
-      toast("Discord est relié : dites « rejoins le vocal Général »", "ok");
+      toast("Discord est relié : dites « rejoins le vocal Général »", "ok");
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -48,7 +48,7 @@ export function DiscordConnect() {
     return (
       <div className="row" style={{ gap: 10 }}>
         <span className="badge ok live"><span className="dot" /> Relié</span>
-        <span className="faint" style={{ flex: 1, fontSize: "0.77rem" }}>« Rejoins le vocal Général », « coupe mon micro », « écris à Tom sur Discord : j'arrive ».</span>
+        <span className="faint" style={{ flex: 1, fontSize: "0.77rem" }}>« Rejoins le vocal Général », « coupe mon micro », « écris à Tom sur Discord : j'arrive ».</span>
         <button className="btn sm danger" onClick={() => invoke("discord_unlink").then(load).catch(fail)}><Unlink size={13} /> Délier</button>
       </div>
     );
@@ -62,11 +62,11 @@ export function DiscordConnect() {
         <form style={{ marginTop: 12 }} onSubmit={(e) => { e.preventDefault(); link(); }}>
           <ol className="mode-steps" style={{ marginBottom: 12 }}>
             <li>
-              Ouvrez la page de vos applications Discord, puis « New Application », et nommez-la Jarvis.{" "}
+              Ouvrez la page de vos applications Discord, puis « New Application », et nommez-la Jarvis.{" "}
               <button type="button" className="link" onClick={() => openExternal("https://discord.com/developers/applications").catch(() => {})}>Ouvrir la page <ExternalLink size={11} /></button>
             </li>
-            <li>Dans « OAuth2 », ajoutez <strong className="num" style={{ userSelect: "text" }}>{s.redirect}</strong> aux « Redirects » et enregistrez.</li>
-            <li>Sur la même page, copiez « Client ID », puis « Client Secret » (bouton « Reset Secret »).</li>
+            <li>Dans « OAuth2 », ajoutez <strong className="num" style={{ userSelect: "text" }}>{s.redirect}</strong> aux « Redirects » et enregistrez.</li>
+            <li>Sur la même page, copiez « Client ID », puis « Client Secret » (bouton « Reset Secret »).</li>
             <li>Collez-les ici, avec Discord ouvert : il vous demandera votre accord.</li>
           </ol>
           <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>

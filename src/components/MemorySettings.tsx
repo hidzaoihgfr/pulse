@@ -46,7 +46,7 @@ export function MemorySettings() {
     <>
       <Glass>
         <CardTitle icon={<Brain size={15} />}>Mémoire de Jarvis</CardTitle>
-        <Row label="Retenir au passage" hint="Un goût, un jeu, un projet, une habitude, dits à la voix ou écrits à Jarvis. Coupé, il ne retient que si vous dites « retiens que… »">
+        <Row label="Retenir au passage" hint="Un goût, un jeu, un projet, une habitude, dits à la voix ou écrits à Jarvis. Coupé, il ne retient que si vous dites « retiens que… »">
           <Switch on={s.config.learn} onChange={(learn) => run("memory_configure", { value: { learn } })} label="Retenir au passage" />
         </Row>
         <form className="row" style={{ gap: 8, marginTop: 14 }} onSubmit={async (e) => { e.preventDefault(); if (text.trim() && (await run("memory_add", { text }))) setText(""); }}>
@@ -60,7 +60,7 @@ export function MemorySettings() {
 
       {s.facts.length === 0 && (
         <Glass delay={0.04}>
-          <Empty icon={<Brain size={22} />} title="Il ne sait encore rien de vous">Dites-lui « retiens que mon frère s'appelle Tom », ou parlez-lui simplement de vos jeux et de vos projets.</Empty>
+          <Empty icon={<Brain size={22} />} title="Il ne sait encore rien de vous">Dites-lui « retiens que mon frère s'appelle Tom », ou parlez-lui simplement de vos jeux et de vos projets.</Empty>
         </Glass>
       )}
       {(Object.keys(KINDS) as MemoryFact["kind"][]).map((k, i) => {
@@ -71,7 +71,7 @@ export function MemorySettings() {
             <CardTitle icon={<Icon size={15} />}>{label}</CardTitle>
             {list.map((f) => (
               <Row key={f.id} label={f.text} hint={`${day(f.at)}, ${HOW[f.source]}`}>
-                <button className="btn ghost sm icon-btn" aria-label={`Oublier « ${f.text} »`} title="Oublier" onClick={() => run("memory_forget", { id: f.id })}><Trash2 size={14} /></button>
+                <button className="btn ghost sm icon-btn" aria-label={`Oublier « ${f.text} »`} title="Oublier" onClick={() => run("memory_forget", { id: f.id })}><Trash2 size={14} /></button>
               </Row>
             ))}
           </Glass>

@@ -96,7 +96,7 @@ export function VoiceSettings() {
   const testMic = async () => {
     setMic({ level: 0 });
     try {
-      setMic({ ok: true, text: `J'ai compris : « ${await invoke<string>("voice_test_mic")} »` });
+      setMic({ ok: true, text: `J'ai compris : « ${await invoke<string>("voice_test_mic")} »` });
     } catch (e) {
       setMic({ ok: false, text: errorMessage(e) });
     }
@@ -161,7 +161,7 @@ export function VoiceSettings() {
         <Row label="Commande vocale" hint="Maintenez le raccourci de Jarvis pour parler, relâchez pour envoyer. Un appui court ouvre la barre">
           <Switch on={c.enabled} onChange={(enabled) => change({ enabled })} label="Commande vocale" />
         </Row>
-        <Row label="Appel" hint="Une vraie conversation : il écoute, répond, et réécoute jusqu'à ce que vous raccrochiez. Aussi avec le bouton téléphone de sa barre, ou en disant « on s'appelle ». Chaque réponse lue utilise vos crédits ElevenLabs">
+        <Row label="Appel" hint="Une vraie conversation : il écoute, répond, et réécoute jusqu'à ce que vous raccrochiez. Aussi avec le bouton téléphone de sa barre, ou en disant « on s'appelle ». Chaque réponse lue utilise vos crédits ElevenLabs">
           <button className="btn sm" disabled={!s.installed || !c.enabled} onClick={() => invoke("jarvis_open").then(() => invoke("voice_call_start")).catch(fail)}><Phone size={13} /> Appeler</button>
         </Row>
         <Row label="Micro" hint="Le son reste en mémoire le temps d'être compris, puis il est effacé. Rien n'est enregistré">
@@ -193,8 +193,8 @@ export function VoiceSettings() {
           Mot d'activation
         </CardTitle>
         <Row
-          label="Dire « OK Jarvis »"
-          hint="Puis votre question, d'une traite ou après une courte pause. Le micro reste ouvert : Windows affiche son icône près de l'horloge. Tout est traité sur ce PC, et ce qui ne suit pas « OK Jarvis » est oublié aussitôt"
+          label="Dire « OK Jarvis »"
+          hint="Puis votre question, d'une traite ou après une courte pause. Le micro reste ouvert : Windows affiche son icône près de l'horloge. Tout est traité sur ce PC, et ce qui ne suit pas « OK Jarvis » est oublié aussitôt"
         >
           <Switch on={c.wake} onChange={(v) => (s.installed ? change({ wake: v }) : toast("Installez d'abord la reconnaissance vocale", "info"))} label="Mot d'activation" />
         </Row>
@@ -217,7 +217,7 @@ export function VoiceSettings() {
         <Row label="Répondre à voix haute" hint="Seulement aux questions posées à la voix. Le texte s'affiche toujours. Échap coupe la voix ; pendant une partie, utilisez le raccourci de Jarvis">
           <Switch on={c.reply} onChange={(reply) => change({ reply })} label="Répondre à voix haute" />
         </Row>
-        <Row label="Clé ElevenLabs" hint={s.hasKey ? "Rangée dans le coffre-fort de Windows" : <>Elle commence par « sk_ ». <button className="link" onClick={() => openExternal("https://elevenlabs.io/app/api/api-keys").catch(() => {})}>Créer une clé</button></>}>
+        <Row label="Clé ElevenLabs" hint={s.hasKey ? "Rangée dans le coffre-fort de Windows" : <>Elle commence par « sk_ ». <button className="link" onClick={() => openExternal("https://elevenlabs.io/app/api/api-keys").catch(() => {})}>Créer une clé</button></>}>
           {s.hasKey ? (
             <button className="btn sm danger" onClick={() => saveKey(null)}><Trash2 size={13} /> Supprimer</button>
           ) : (
@@ -227,7 +227,7 @@ export function VoiceSettings() {
             </form>
           )}
         </Row>
-        <Row label="Voix" hint={c.voiceId ? <><strong>{c.voiceName || "Voix choisie"}</strong> · <span className="num">{c.voiceId}</span></> : "Collez son identifiant : sur ElevenLabs, menu de la voix, puis « Copy voice ID »"}>
+        <Row label="Voix" hint={c.voiceId ? <><strong>{c.voiceName || "Voix choisie"}</strong> · <span className="num">{c.voiceId}</span></> : "Collez son identifiant : sur ElevenLabs, menu de la voix, puis « Copy voice ID »"}>
           <form className="row" onSubmit={(e) => { e.preventDefault(); if (voiceId.trim()) chooseVoice(); }}>
             <input className="input" autoComplete="off" spellCheck={false} value={voiceId} onChange={(e) => setVoiceId(e.target.value)} placeholder={c.voiceId ? "Autre identifiant" : "Identifiant de la voix"} aria-label="Identifiant de la voix" disabled={!s.hasKey} style={{ ...field, width: 190 }} />
             <button className="btn sm" disabled={!s.hasKey || !voiceId.trim() || saving != null}>{saving === "voice" ? "Essai…" : "Utiliser"}</button>
@@ -246,7 +246,7 @@ export function VoiceSettings() {
             <div style={{ width: 200 }}><Range value={speed * 100} min={70} max={120} step={5} onChange={(v) => setSpeed(v / 100)} onCommit={(v) => change({ speed: v / 100 })} /></div>
           </Row>
         )}
-        <Row label="Le couper en parlant" hint="Le micro reste ouvert pendant sa réponse et quelques secondes après : parlez par-dessus, ou enchaînez sans redire « OK Jarvis ». Rien n'est enregistré">
+        <Row label="Le couper en parlant" hint="Le micro reste ouvert pendant sa réponse et quelques secondes après : parlez par-dessus, ou enchaînez sans redire « OK Jarvis ». Rien n'est enregistré">
           <Switch on={c.interrupt} onChange={(interrupt) => change({ interrupt })} label="Le couper en parlant" />
         </Row>
         <Row label="Volume" hint={`${Math.round(volume * 100)} %`}>

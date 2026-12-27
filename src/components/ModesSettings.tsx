@@ -38,7 +38,7 @@ function Editor({ mode, onDone }: { mode: JarvisMode | null; onDone: () => void 
         <div className="row" style={{ flexWrap: "wrap", gap: 6, margin: "8px 0 4px" }}>
           {EXAMPLES.map((x) => <button key={x} type="button" className="btn ghost sm" onClick={() => setText((t) => (t.trim() ? `${t.trimEnd()}\n${x}` : x))}><Plus size={12} /> {x}</button>)}
         </div>
-        {bad.map((x) => <div key={x.l} className="row" style={{ gap: 8, fontSize: "0.8rem", color: "var(--warn)", padding: "4px 0" }}><TriangleAlert size={13} /> « {x.l.trim()} » : {x.w}</div>)}
+        {bad.map((x) => <div key={x.l} className="row" style={{ gap: 8, fontSize: "0.8rem", color: "var(--warn)", padding: "4px 0" }}><TriangleAlert size={13} /> « {x.l.trim()} » : {x.w}</div>)}
         <Row label="Suivre mes parties" hint="Se lance quand un jeu passe en plein écran, et se défait quand vous le quittez">
           <Switch on={withGames} onChange={setWithGames} label="Suivre mes parties" />
         </Row>
@@ -85,7 +85,7 @@ export function ModesSettings() {
       <Glass>
         <CardTitle icon={<Layers size={15} />} right={<button className="btn sm" onClick={() => setEdit("new")}><Plus size={13} /> Nouveau</button>}>Modes</CardTitle>
         <div className="muted" style={{ fontSize: "0.86rem", lineHeight: 1.55 }}>
-          Plusieurs actions d'un coup : dites « mode jeu ». Puis « quitte le mode jeu », et tout redevient comme avant. À la voix aussi : « crée un mode streaming : ouvre OBS et coupe les notifications ».
+          Plusieurs actions d'un coup : dites « mode jeu ». Puis « quitte le mode jeu », et tout redevient comme avant. À la voix aussi : « crée un mode streaming : ouvre OBS et coupe les notifications ».
         </div>
       </Glass>
       {modes.map((m, i) => (

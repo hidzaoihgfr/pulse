@@ -32,7 +32,7 @@ export function Initiatives() {
   return (
     <Glass delay={0.03}>
       <CardTitle icon={<BellRing size={15} />}>Initiatives</CardTitle>
-      <Row label="Laisser Jarvis prendre la parole" hint="Toujours par écrit, avec un bouton pour l'écouter. Jamais pendant un jeu ni un film. Ou dites « arrête de me prévenir »">
+      <Row label="Laisser Jarvis prendre la parole" hint="Toujours par écrit, avec un bouton pour l'écouter. Jamais pendant un jeu ni un film. Ou dites « arrête de me prévenir »">
         <Switch on={c.enabled} onChange={(enabled) => change({ enabled })} label="Laisser Jarvis prendre la parole" />
       </Row>
       {c.enabled && (
