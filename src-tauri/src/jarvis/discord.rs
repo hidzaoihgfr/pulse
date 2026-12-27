@@ -100,6 +100,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Wire<S> {
         }
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     async fn hello(s: S, client: &str) -> Result<Self, Fault> {
         let mut w = Wire { s, n: 0 };
         w.frame(0, &json!({ "v": 1, "client_id": client })).await?;

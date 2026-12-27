@@ -9,8 +9,8 @@
 :root {
   --scale: 1;
   --glass: 1; /* intensité 0 → 1.6 */
-  --accent: #a5b0ff;
-  --accent-rgb: 165, 176, 255;
+  --accent: #eef1f7;
+  --accent-rgb: 238, 241, 247;
 
   --bg: #060709;
   --bg-2: #0b0c10;
@@ -785,6 +785,7 @@ input[type="time"].input::-webkit-calendar-picker-indicator {
 }
 .switch.on::after {
   transform: translateX(18px);
+  background: #0d0e12;
 }
 
 input[type="range"].range {

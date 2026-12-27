@@ -229,6 +229,8 @@ fn is_waiting(app: &AppHandle) -> bool {
 }
 
 fn on_hide(app: &AppHandle) {
+    // Barre fermée : le micro resté ouvert pour enchaîner se ferme aussi.
+    voice::unfollow(app);
     *app.state::<JarvisState>().last_used.lock() = Some(Instant::now());
 }
 
@@ -814,7 +816,7 @@ async fn answer(app: &AppHandle, question: &str, out: &Aloud) -> AppResult<(Answ
                     return Ok((Answer { text: phrases::pick(phrases::UNSURE).into(), by: "pulse", suggest: true, ..Default::default() }, vec![]));
                 }
                 Err(Failure::TooHard { calls, blocks }) => {
-                    let text = "Là, ça me dépasse. Je demande à Claude ?";
+                    let text = phrases::pick(&["Là, ça me dépasse. Je demande à Claude ?", "C'est une question pour Claude. Je lui demande ?", "Je préfère passer la main à Claude. On y va ?"]);
                     return Ok((Answer { text: text.into(), by: "pulse", suggest: true, blocks, ..Default::default() }, calls));
                 }
                 Err(Failure::Ollama(e)) => {

@@ -29,7 +29,7 @@ fn dump_table(conn: &rusqlite::Connection, sql: &str) -> AppResult<Vec<Value>> {
 /// restent dans le Gestionnaire d'identification de ce PC) et état interne (mises à jour, dernière
 /// version lancée), qui ferait croire après restauration à une connexion active ou à une mise à jour.
 fn is_portable_setting(key: &str) -> bool {
-    !["shopify.", "google.", "updater.", "app.", "jarvis.brief", "jarvis.claude", "jarvis.spend", "friends."].iter().any(|p| key.starts_with(p))
+    !["shopify.", "google.", "updater.", "app.", "jarvis.brief", "jarvis.claude", "jarvis.spend", "jarvis.discord", "jarvis.initiatives.past", "friends."].iter().any(|p| key.starts_with(p))
 }
 
 #[tauri::command]
@@ -48,6 +48,7 @@ pub fn data_export(db: State<'_, Db>, path: String) -> AppResult<()> {
         "budgets": dump_table(&conn, "SELECT * FROM budgets")?,
         "events": dump_table(&conn, "SELECT * FROM events")?,
         "gameSessions": dump_table(&conn, "SELECT * FROM game_sessions")?,
+        "memory": dump_table(&conn, "SELECT kind, text, source, at FROM memory")?,
     });
     std::fs::write(path, serde_json::to_vec_pretty(&backup)?)?;
     Ok(())
@@ -97,6 +98,13 @@ pub fn data_import(db: State<'_, Db>, path: String) -> AppResult<Value> {
             params![s(&o, "id"), s(&o, "path"), s(&o, "name"), o["started_at"].as_i64().unwrap_or(0), o["duration_secs"].as_i64().unwrap_or(0),
                     o["cpu_avg"].as_f64(), o["cpu_temp_max"].as_f64(), o["gpu_avg"].as_f64(), o["gpu_temp_max"].as_f64(),
                     o["ram_max"].as_i64(), o["vram_max"].as_i64()],
+        )?;
+    }
+    // Absent des sauvegardes antérieures à la 2.0.0.
+    for o in v["memory"].as_array().cloned().unwrap_or_default() {
+        tx.execute(
+            "INSERT INTO memory(kind, text, source, at) SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS (SELECT 1 FROM memory WHERE text = ?2)",
+            params![s(&o, "kind"), s(&o, "text"), s(&o, "source"), o["at"].as_i64().unwrap_or(0)],
         )?;
     }
     tx.commit()?;

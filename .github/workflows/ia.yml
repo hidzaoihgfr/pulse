@@ -46,4 +46,10 @@ jobs:
         working-directory: src-tauri
         env:
           PULSE_TEST_OLLAMA: qwen3:8b
-        run: cargo test --locked --lib speaks_naturally -- --nocapture
+        run: |
+          # Un programme lancé par l'étape d'avant s'est arrêté avec elle.
+          $env:OLLAMA_MODELS = "$env:GITHUB_WORKSPACE\ia"
+          Start-Process ..\ollama\ollama.exe serve -NoNewWindow -RedirectStandardError ollama.txt
+          Start-Sleep 4
+          cargo test --locked --lib speaks_naturally -- --nocapture
+          exit $LASTEXITCODE

@@ -244,7 +244,7 @@ pub fn notice(q: &str) -> Option<Kind> {
     re!(START, r"^(?:(?:au fait|alors|bon|ben|bah|en fait|moi|tu sais|sinon|et|oui|non|d'ailleurs|franchement|perso|personnellement|par contre)[ ,]+)+");
     let p = START.replace(p, "").to_string();
     // Une question, un ordre, ou quelque chose du moment : pas un souvenir.
-    re!(NOW, r"\b(?:aujourd'?hui|demain|hier|ce soir|ce matin|cet apres-midi|maintenant|tout a l'heure|la semaine prochaine|en ce moment meme|cette|celui-la|celle-la|ca|cela|euros?|combien|est-ce que|quel(?:le)?s?|pourquoi|comment ca)\b");
+    re!(NOW, r"\b(?:aujourd'?hui|demain|hier|ce soir|ce matin|cet apres-midi|maintenant|tout a l'heure|la semaine prochaine|en ce moment|ce|cet|cette|ces|celui-la|celle-la|ca|cela|euros?|combien|est-ce que|quel(?:le)?s?|pourquoi|comment ca)\b");
     if q.contains('?') || p.split(' ').count() < 3 || NOW.is_match(&p) {
         return None;
     }
@@ -380,7 +380,7 @@ mod tests {
         ] {
             assert_eq!(notice(q), Some(want), "{q}");
         }
-        for q in ["J'adore cette musique.", "J'aime bien ça.", "Je joue à quoi ce soir ?", "Combien je dépense ?", "Mets la musique.", "Je vais au cinéma demain.", "J'ai dépensé 12 euros.", "Il fait beau.", "Merci."] {
+        for q in ["J'adore cette musique.", "J'adore ce jeu.", "J'aime bien ça.", "Je joue à quoi ce soir ?", "Combien je dépense ?", "Mets la musique.", "Je vais au cinéma demain.", "J'ai dépensé 12 euros.", "Il fait beau.", "Merci."] {
             assert_eq!(notice(q), None, "{q}");
         }
     }

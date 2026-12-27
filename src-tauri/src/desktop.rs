@@ -344,9 +344,6 @@ mod stub {
     pub fn file_description(_path: &str) -> Option<String> {
         None
     }
-    pub fn is_foreground(_: isize) -> bool {
-        false
-    }
     pub fn idle() -> std::time::Duration {
         Default::default()
     }

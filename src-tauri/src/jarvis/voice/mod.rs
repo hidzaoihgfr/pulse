@@ -559,6 +559,11 @@ enum Kind {
     Follow,
 }
 
+/// Referme le micro resté ouvert après une réponse.
+pub fn unfollow(app: &AppHandle) {
+    app.state::<VoiceState>().follow.store(false, Ordering::Relaxed);
+}
+
 fn follow_ended(app: &AppHandle) {
     let st = app.state::<VoiceState>();
     st.follow.store(false, Ordering::Relaxed);
@@ -590,7 +595,7 @@ fn converse(app: &AppHandle, kind: Kind) -> AppResult<()> {
     if st.call.lock().as_ref().map(|x| x.greet).unwrap_or(false) && c.reply && !c.voice_id.is_empty() {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            if let Err(e) = say(&app, "Je vous écoute.", &config(&app), false).await {
+            if let Err(e) = say(&app, phrases::LISTENING, &config(&app), false).await {
                 hush(&app);
                 emit(&app, "error", json!(e.to_string()));
             }

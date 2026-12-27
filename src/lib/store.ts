@@ -21,9 +21,12 @@ export interface UiSettings {
   businessDemo: boolean;
   autoUpdate: boolean;
   gameMode: boolean;
+  /** passé au noir et blanc (2.0.0) */
+  mono?: boolean;
 }
 
 export const ACCENTS: { id: string; label: string; hex: string }[] = [
+  { id: "white", label: "Blanc", hex: "#eef1f7" },
   { id: "periwinkle", label: "Pervenche", hex: "#a5b0ff" },
   { id: "ice", label: "Glacier", hex: "#8fd8ff" },
   { id: "mint", label: "Menthe", hex: "#7ee2b8" },
@@ -46,7 +49,8 @@ export const DEFAULT_NAV: PageId[] = ["home", "business", "finances", "agenda", 
 export const DEFAULT_UI: UiSettings = {
   theme: "dark",
   glass: 60,
-  accent: "#a5b0ff",
+  accent: "#eef1f7",
+  mono: true,
   scale: 1,
   motion: "full",
   refreshMs: 1000,
@@ -72,8 +76,10 @@ export function applyUi(s: UiSettings) {
   r.dataset.theme = s.theme;
   const prefersReduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   r.dataset.motion = s.motion === "full" && prefersReduced ? "reduced" : s.motion;
-  r.style.setProperty("--accent", s.accent);
-  r.style.setProperty("--accent-rgb", hexToRgb(s.accent));
+  // Sur le thème clair, le blanc ne se verrait pas : il devient gris.
+  const accent = s.theme === "light" && s.accent === DEFAULT_UI.accent ? "#9197a6" : s.accent;
+  r.style.setProperty("--accent", accent);
+  r.style.setProperty("--accent-rgb", hexToRgb(accent));
   r.style.setProperty("--glass", String((s.glass / 100) * 1.6));
   r.style.setProperty("--scale", String(s.scale));
 }
@@ -81,6 +87,11 @@ export function applyUi(s: UiSettings) {
 /** Fusionne des réglages enregistrés avec les valeurs par défaut (tolère les anciennes versions). */
 function normalize(raw: Partial<UiSettings> | null): UiSettings {
   const s = { ...DEFAULT_UI, ...(raw ?? {}) } as UiSettings;
+  // Depuis la 2.0.0, Pulse est en noir et blanc. Une couleur choisie à la main reste ; l'ancienne couleur d'origine, non.
+  if (raw && !raw.mono) {
+    if (raw.accent === "#a5b0ff") s.accent = DEFAULT_UI.accent;
+    s.mono = true;
+  }
   const known = new Set(DEFAULT_WIDGETS.map((w) => w.id));
   const widgets = (s.widgets ?? []).filter((w) => known.has(w.id));
   for (const w of DEFAULT_WIDGETS) if (!widgets.find((x) => x.id === w.id)) widgets.push(w);

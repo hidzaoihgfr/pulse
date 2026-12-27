@@ -873,7 +873,8 @@ fn setting(p: &str) -> Option<Request> {
             (&["menthe", "vert", "verte"], "#7ee2b8", "Menthe"),
             (&["ambre", "orange", "jaune"], "#ffc978", "Ambre"),
             (&["rose"], "#ff9ec4", "Rose"),
-            (&["argent", "gris", "grise", "blanc"], "#d9dbe2", "Argent"),
+            (&["blanc", "blanche"], "#eef1f7", "Blanc"),
+            (&["argent", "gris", "grise"], "#d9dbe2", "Argent"),
         ];
         let (_, hex, name) = COLORS.iter().find(|(k, ..)| is(p, k))?;
         return make("ui", "accent", json!(hex), "Couleur d'accentuation", name);
