@@ -184,7 +184,7 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
       outside: (mem.outside ??= { enabled: true, place: null }),
       claude: (mem.claude ??= { config: { enabled: false, cap: 5 }, hasKey: false, spent: 0.42 }),
       models: [{ name: "qwen3:8b", size: 5.2e9, tools: true, thinking: true }], used: "qwen3:8b",
-      suggested: [{ name: "qwen3:8b", hint: "5,2 Go, le plus fiable" }, { name: "qwen3:4b", hint: "2,5 Go, plus rapide et plus léger" }],
+      suggested: [{ name: "ministral-3:8b", hint: "6 Go, de loin le plus naturel en français" }, { name: "qwen3:8b", hint: "5,2 Go, un peu plus léger" }, { name: "qwen3:4b", hint: "2,5 Go, pour une petite carte graphique" }],
     } as T;
     case "jarvis_claude_key": mem.claude = { config: { enabled: false, cap: 5 }, hasKey: !!a.key, spent: 0.42 }; return null as T;
     case "jarvis_claude_configure": (mem.claude as any).config = a.value; return null as T;

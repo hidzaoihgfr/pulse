@@ -206,7 +206,7 @@ async fn lines(mut r: reqwest::Response, mut each: impl FnMut(Value)) -> AppResu
             let line: Vec<u8> = buf.drain(..=i).collect();
             let v: Value = serde_json::from_slice(&line).unwrap_or(Value::Null);
             if let Some(e) = v["error"].as_str() {
-                return Err(AppError::msg(format!("Ollama : {e}")));
+                return Err(AppError::msg(if e.contains("newer version") { "Votre Ollama est trop ancien pour cette IA. Mettez-le à jour sur ollama.com, puis réessayez.".into() } else { format!("Ollama : {e}") }));
             }
             each(v);
         }

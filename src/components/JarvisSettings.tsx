@@ -290,7 +290,9 @@ export function JarvisSettings() {
 
   if (!s) return null;
   const usable = s.models.filter((m) => m.tools);
-  const missing = s.suggested.filter((x) => !s.models.some((m) => m.name === x.name));
+  const has = (name: string) => s.models.some((m) => m.name === name);
+  // La meilleure est là : inutile d'en proposer d'autres.
+  const missing = s.suggested.length && has(s.suggested[0].name) ? [] : s.suggested.filter((x) => !has(x.name));
   const chosen = usable.some((m) => m.name === s.config.model) ? s.config.model : "";
 
   return (
@@ -326,7 +328,7 @@ export function JarvisSettings() {
       {s.version && missing.map((m) => (
         <Row key={m.name} label={m.name} hint={pull?.model === m.name ? (
           <span className="bar" style={{ display: "block", width: 220, height: 4, marginTop: 6 }}><i style={{ width: `${pull.progress * 100}%` }} /></span>
-        ) : `Modèle conseillé : ${m.hint}`}>
+        ) : m === s.suggested[0] ? `Conseillé : ${m.hint}` : m.hint}>
           <button className="btn sm" disabled={pull != null} onClick={() => download(m.name)}>
             <Download size={13} /> {pull?.model === m.name ? `${Math.round(pull.progress * 100)} %` : "Télécharger"}
           </button>
