@@ -16,14 +16,20 @@ const fn secs(hundredths: usize) -> usize {
 }
 /// Son gardé avant le début détecté de la parole.
 const BEFORE: usize = secs(50);
-/// Silences, en plus des 0,35 s du détecteur : on regarde, on répond, ou on laisse finir une phrase en suspens.
-const LOOK: usize = secs(10);
-const SHORT: usize = secs(40);
+/// Silence du détecteur. Court : une phrase qui continue est recollée à son début.
+const SILENCE: f32 = 0.25;
+/// En plus de ce silence : on regarde ce qui a été dit, puis on répond tout de suite à une demande entière, un peu
+/// après à une phrase inconnue, et plus tard à une phrase en suspens.
+const LOOK: usize = secs(5);
+const QUICK: usize = secs(10);
+const SHORT: usize = secs(35);
 const LONG: usize = secs(140);
 const LONGEST: usize = secs(2500);
 /// Pendant que Jarvis parle : son à examiner, puis son gardé d'un examen à l'autre.
 const FIRST_CHECK: usize = secs(110);
 const NEXT_CHECK: usize = secs(65);
+/// Au casque, ce qu'on entend ne peut pas être lui : on examine plus tôt.
+const EARLY_CHECK: usize = secs(80);
 const KEPT: usize = secs(70);
 /// Une voix plus forte que la sienne arrive : on repart juste avant elle, sinon ses premiers mots se perdent dans l'écho.
 const RISE: f32 = 1.35;
@@ -39,6 +45,9 @@ pub enum Step {
     Talking,
     /// Finalement rien d'utile : un bruit, un « euh », ou la voix de Jarvis.
     Silence,
+    /// Quelqu'un parle sans doute par-dessus lui : il baisse la voix. Puis il la reprend, si ce n'était rien.
+    Soften,
+    Restore,
     /// On lui coupe la parole : la suite arrive dans `Said`.
     Interrupt,
     /// « Stop » ou « attends », sans rien d'autre : il se tait, et abandonne la réponse qu'il préparait.
@@ -71,6 +80,13 @@ pub struct Call {
     cut: bool,
     /// Une voix plus forte que la sienne vient d'arriver.
     burst: bool,
+    /// Il a baissé la voix.
+    soft: bool,
+    /// Silence laissé avant de répondre, lu par les essais.
+    #[cfg_attr(not(feature = "essai"), allow(dead_code))]
+    pub waited: std::time::Duration,
+    /// Phrase dite par-dessus lui, au casque.
+    over_headset: bool,
     /// Quelqu'un l'interrompt peut-être : à confirmer.
     doubt: bool,
     /// Le micro entend-il les haut-parleurs ? Blocs où Jarvis parlait, et ceux où une voix y était captée.
@@ -101,7 +117,7 @@ fn rms(s: &[f32]) -> f32 {
 }
 
 /// Niveau de la voix dans un son : la moyenne de ses moments les plus forts, quelle que soit sa durée.
-fn loudness(s: &[f32]) -> f32 {
+pub(super) fn loudness(s: &[f32]) -> f32 {
     let mut v: Vec<f32> = s.chunks(BLOCK).map(rms).collect();
     v.sort_by(|a, b| b.total_cmp(a));
     v.truncate(6);
@@ -111,7 +127,7 @@ fn loudness(s: &[f32]) -> f32 {
 impl Call {
     pub fn new(folder: &Path) -> AppResult<Self> {
         Ok(Call {
-            vad: detector(folder)?,
+            vad: detector(folder, SILENCE)?,
             before: VecDeque::new(),
             clip: vec![],
             talking: false,
@@ -122,6 +138,9 @@ impl Call {
             past: false,
             cut: false,
             burst: false,
+            soft: false,
+            waited: Default::default(),
+            over_headset: false,
             doubt: false,
             spoke: 0,
             caught: 0,
@@ -131,11 +150,18 @@ impl Call {
         })
     }
 
+    /// Niveau de la question qui a ouvert la conversation : une voix bien plus lointaine n'est pas la même personne.
+    pub fn expect(&mut self, level: f32) {
+        if level > 0.0 {
+            (0..2).for_each(|_| keep(&mut self.levels, level, 6));
+        }
+    }
+
     /// Oublie la phrase en cours.
     fn clear(&mut self) {
         self.clip = vec![];
         (self.quiet, self.draft, self.over) = (0, None, None);
-        (self.talking, self.past, self.cut, self.burst, self.doubt) = (false, false, false, false, false);
+        (self.talking, self.past, self.cut, self.burst, self.doubt, self.over_headset) = (false, false, false, false, false, false);
     }
 
     /// Micro coupé, ou pris par autre chose : rien de ce qui a été entendu n'est gardé.
@@ -151,6 +177,11 @@ impl Call {
         self.spoke >= 15 && self.caught * 2 > self.spoke && !self.echoes.is_empty()
     }
 
+    /// Au casque : le micro n'entend rien quand Jarvis parle. Une voix est donc celle de quelqu'un.
+    fn headset(&self) -> bool {
+        self.spoke >= 25 && self.caught * 10 < self.spoke
+    }
+
     fn last(&mut self, len: usize) {
         let extra = self.clip.len().saturating_sub(len);
         self.clip.drain(..extra);
@@ -158,6 +189,18 @@ impl Call {
 
     /// Avance d'un bloc de son. `hear` : reconnaissance vocale.
     pub fn feed(&mut self, block: &[f32], now: Moment, hear: impl Fn(&[f32]) -> String) -> Step {
+        let step = self.advance(block, now, hear);
+        // Dès qu'une autre voix s'élève, il baisse la sienne, avant même de savoir ce qui est dit.
+        let soft = now.script.is_some() && self.talking && !self.cut && (self.burst || self.over_headset);
+        if step != Step::Nothing || soft == self.soft {
+            self.soft = soft;
+            return step;
+        }
+        self.soft = soft;
+        if soft { Step::Soften } else { Step::Restore }
+    }
+
+    fn advance(&mut self, block: &[f32], now: Moment, hear: impl Fn(&[f32]) -> String) -> Step {
         debug_assert!(block.len() <= BLOCK);
         self.vad.accept_waveform(block);
         while !self.vad.is_empty() {
@@ -183,7 +226,8 @@ impl Call {
             self.clip = self.before.drain(..).collect();
             self.talking = true;
             self.over = now.script.map(String::from);
-            self.check = self.clip.len() + FIRST_CHECK - BEFORE;
+            self.over_headset = now.script.is_some() && self.headset();
+            self.check = self.clip.len() + if self.over_headset { EARLY_CHECK } else { FIRST_CHECK } - BEFORE;
             return if now.script.is_some() { Step::Nothing } else { Step::Talking };
         }
         self.clip.extend(block);
@@ -223,7 +267,8 @@ impl Call {
         let text = hear(&self.clip);
         let level = loudness(&self.clip);
         // Dans des haut-parleurs, sa propre voix est parfois mal comprise : il faut aussi que le son soit plus fort qu'elle.
-        match interrupts(&text, script, asking, done, !echo || self.burst || level > mine * 1.15) {
+        let voice = if self.over_headset { over_headset(&text, asking) } else { interrupts(&text, script, asking, done, !echo || self.burst || level > mine * 1.15) };
+        match voice {
             Voice::Likely if echo && !self.doubt && !done => {
                 // Un écho mal compris ressemble parfois à quelqu'un d'autre : on réécoute avec un peu plus de son.
                 self.doubt = true;
@@ -236,7 +281,7 @@ impl Call {
                 return Step::Interrupt;
             }
         }
-        if !self.burst && is_echo(&text, script) {
+        if !self.burst && !self.over_headset && is_echo(&text, script) {
             keep(&mut self.echoes, level, 5);
         }
         if done {
@@ -269,10 +314,11 @@ impl Call {
                 t
             }
         };
-        if !late && self.quiet < if unfinished(&text) { LONG } else { SHORT } {
+        if !late && self.quiet < pause(&text) {
             return Step::Nothing;
         }
         let (over, cut, echo) = (self.over.take(), self.cut, self.echo());
+        self.waited = std::time::Duration::from_millis(self.quiet as u64 * 1000 / RATE as u64) + std::time::Duration::from_secs_f32(SILENCE);
         self.clear();
         let mut text = heard::after_wake(&text).filter(|t| !t.is_empty()).unwrap_or(text);
         if let Some(script) = over.filter(|_| echo) {
@@ -368,6 +414,31 @@ fn is_echo(text: &str, script: &str) -> bool {
     let (other, all) = foreign(text, script);
     let sure = heard.iter().any(|w| w.chars().count() >= 6 && known.iter().any(|k| like(w, k)));
     other * 4 <= all || (other == 1 && all <= 3 && sure)
+}
+
+/// Silence à attendre après ces mots. Une demande que Pulse comprend déjà en entier n'attend presque pas.
+pub(super) fn pause(text: &str) -> usize {
+    // « Merci, Jarvis. » : son nom à la fin ne laisse rien en suspens, sauf s'il est seul.
+    let called = text.trim_end_matches(|c: char| !c.is_alphanumeric());
+    let text = match called.len().checked_sub(6).and_then(|n| called.get(n..).filter(|w| w.eq_ignore_ascii_case("jarvis")).map(|_| &text[..n])) {
+        Some(t) if t.chars().any(char::is_alphanumeric) => t,
+        _ => text,
+    };
+    match () {
+        _ if unfinished(text) => LONG,
+        _ if crate::jarvis::is_clear(text) => QUICK,
+        _ => SHORT,
+    }
+}
+
+/// Au casque, tout ce qu'on entend vient de quelqu'un : reste à savoir s'il veut la parole ou s'il acquiesce.
+fn over_headset(text: &str, asking: bool) -> Voice {
+    let w = words(text);
+    if w.iter().any(|x| STOPS.contains(&x.as_str())) {
+        return Voice::Sure;
+    }
+    let said = w.iter().filter(|x| !FILLERS.contains(&x.as_str()) && (asking || !NODS.contains(&x.as_str()))).count();
+    if said >= if asking { 1 } else { 2 } || w.iter().any(|x| x == "non") { Voice::Sure } else { Voice::Fine }
 }
 
 /// Quelqu'un veut-il prendre la parole pendant que Jarvis parle ?
@@ -485,6 +556,25 @@ mod tests {
         assert!(fine("Maintenant vous avez le dentier", "Demain, vous avez le dentiste à 15 h.", false, false, true));
         assert!(fine("Quelqu'un vous attends à la boutique", "Un point fournisseur vous attend à 14 h.", false, true, false));
         assert!(!is_echo("Oui, note.", "25 € en restaurants, hier. Je note ?") && !is_echo("Oui ajoute-le", "25 € en restaurants, hier. Je l'ajoute ?"));
+    }
+
+    #[test]
+    fn hears_a_headset_at_once() {
+        for (t, asking) in [("Attends.", false), ("Et en transports ?", false), ("Non.", false), ("Oui.", true), ("Plutôt vingt heures", false)] {
+            assert_eq!(over_headset(t, asking), Voice::Sure, "{t}");
+        }
+        for t in ["Oui.", "OK, d'accord.", "Hum.", "Ah ouais super", ""] {
+            assert_eq!(over_headset(t, false), Voice::Fine, "{t}");
+        }
+    }
+
+    #[test]
+    fn answers_sooner_when_it_is_clear() {
+        for t in ["Ouvre Discord.", "Mets la musique en pause", "Combien j'ai dépensé en restaurants ce mois-ci ?", "Merci Jarvis.", "Il va pleuvoir demain ?"] {
+            assert_eq!(pause(t), QUICK, "{t}");
+        }
+        assert_eq!(pause("Raconte-moi une histoire de pirates"), SHORT);
+        assert_eq!(pause("Ouvre le"), LONG);
     }
 
     #[test]

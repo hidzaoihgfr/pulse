@@ -4,7 +4,7 @@
 //! et rien n'est écrit sans validation. Quand la phrase n'est pas comprise ici, l'IA locale peut
 //! en extraire des morceaux (`from_fields`), relus par les mêmes fonctions.
 use super::check::Allowed;
-use super::intent;
+use super::{intent, memory};
 use crate::finance::norm;
 use chrono::{Datelike, Duration, NaiveDate, NaiveTime};
 use regex::Regex;
@@ -54,7 +54,18 @@ pub enum Request {
     Tell { to: String, text: String },
     /// Commencer un appel avec Jarvis, ou raccrocher.
     Call(bool),
+    /// Quelque chose à retenir, mot pour mot.
+    Remember(String),
+    /// Ce qu'il faut effacer de la mémoire. Vide : tout.
+    Forget(String),
     Undo,
+}
+
+impl Request {
+    /// Rien à attendre de plus : à la voix, il n'y a pas à laisser le temps de finir la phrase.
+    pub fn is_whole(&self) -> bool {
+        matches!(self, Request::Media(_) | Request::Setting { .. } | Request::Page(_) | Request::Open { .. } | Request::Call(_) | Request::Undo)
+    }
 }
 
 macro_rules! re {
@@ -511,6 +522,12 @@ fn parse_one(q: &str, today: NaiveDate) -> Option<Request> {
     if let Some(start) = phone(&p) {
         return Some(Request::Call(start));
     }
+    if let Some(t) = memory::asked(q) {
+        return Some(Request::Remember(t));
+    }
+    if let Some(t) = memory::dropped(q) {
+        return Some(Request::Forget(t));
+    }
     if is(&p, &["combien", "quand", "pourquoi", "quel", "quelle", "quels", "quelles"]) {
         return None;
     }
@@ -887,6 +904,10 @@ Recopie les mots de la phrase tels quels dans les champs, sans les convertir ni 
 « nom » : le libellé, le titre, l'application, le site ou la recherche, sans verbe, date ni montant. Les champs « nouveau_ » et « nouvelle_ » servent seulement à une modification.\n\
 Exemples : « fais taire cette chanson » : musique_pause. « j'entends rien » : volume_monter. « ça pique les yeux » : theme_sombre. \
 « combien il me reste ? » : question. « commande une pizza » : impossible. « colle un truc chez le coiffeur jeudi 14h » : ajouter_evenement, nom « coiffeur », date « jeudi », heure « 14h ».";
+
+/// La même chose, proposée comme une fonction à l'IA qui répond.
+pub const ACT: &str = "Agit sur le PC, les données ou les réglages de l'utilisateur. À appeler dès que la phrase demande ou sous-entend de faire quelque chose (« ça pique les yeux » : theme_sombre ; « j'entends rien » : volume_monter). \
+Recopie les mots de la phrase tels quels dans les champs, et laisse vide ce qui n'est pas dit. « nom » : le titre, l'application ou le site, sans verbe, date ni montant. Aucune action ne convient : action = impossible.";
 
 pub fn fields_schema() -> Value {
     let s = json!({ "type": "string" });

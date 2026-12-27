@@ -8,6 +8,12 @@ import { Row } from "./JarvisSettings";
 import { Banner, CardTitle, Confirm, Glass, Range, Seg, Switch } from "./ui";
 
 const field = { height: "1.95rem", padding: "0 0.6rem", fontSize: "0.8rem" } as const;
+const RENDER = {
+  live: { label: "Direct", hint: "Eleven v4 Turbo : naturel, et il répond presque sans attente. Deux fois moins de crédits que Studio" },
+  studio: { label: "Studio", hint: "Eleven v4 : le plus beau, mais une demi-seconde d'attente de plus à chaque réponse" },
+  flash: { label: "Sobre", hint: "Eleven Flash v2.5 : sans expressions, avec une vitesse réglable" },
+} as const;
+
 /** Réglages de la voix : micro, mot d'activation, et voix ElevenLabs choisie par son identifiant. */
 export function VoiceSettings() {
   const { fail, toast } = useApp();
@@ -227,19 +233,22 @@ export function VoiceSettings() {
             <button className="btn sm" disabled={!s.hasKey || !voiceId.trim() || saving != null}>{saving === "voice" ? "Essai…" : "Utiliser"}</button>
           </form>
         </Row>
-        <Row label="Rendu" hint={c.fast ? "Eleven Flash v2.5 : répond plus vite, deux fois moins de crédits, sans expressions" : "Eleven v4 : le plus naturel. La vitesse est celle de la voix"}>
-          <Seg value={c.fast ? "fast" : "best"} onChange={(v) => change({ fast: v === "fast" })} options={[{ value: "best", label: "Naturel" }, { value: "fast", label: "Rapide" }]} />
+        <Row label="Rendu" hint={RENDER[c.render].hint}>
+          <Seg value={c.render} onChange={(render) => change({ render })} options={(["live", "studio", "flash"] as const).map((value) => ({ value, label: RENDER[value].label }))} />
         </Row>
-        {!c.fast && (
+        {c.render !== "flash" && (
           <Row label="Expressions" hint="Respirations, soupirs, voix plus grave ou plus aiguë selon ce qu'il annonce">
             <Switch on={c.expressive} onChange={(expressive) => change({ expressive })} label="Expressions" />
           </Row>
         )}
-        {c.fast && (
+        {c.render === "flash" && (
           <Row label="Vitesse" hint={`${Math.round(speed * 100)} %`}>
             <div style={{ width: 200 }}><Range value={speed * 100} min={70} max={120} step={5} onChange={(v) => setSpeed(v / 100)} onCommit={(v) => change({ speed: v / 100 })} /></div>
           </Row>
         )}
+        <Row label="Le couper en parlant" hint="Le micro reste ouvert pendant sa réponse et quelques secondes après : parlez par-dessus, ou enchaînez sans redire « OK Jarvis ». Rien n'est enregistré">
+          <Switch on={c.interrupt} onChange={(interrupt) => change({ interrupt })} label="Le couper en parlant" />
+        </Row>
         <Row label="Volume" hint={`${Math.round(volume * 100)} %`}>
           <div style={{ width: 200 }}><Range value={volume * 100} min={10} max={100} step={5} onChange={(v) => setVolume(v / 100)} onCommit={(v) => change({ volume: v / 100 })} /></div>
         </Row>

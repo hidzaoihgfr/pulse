@@ -14,12 +14,15 @@ voice = so.OfflineTts(so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(num_thr
     duration_predictor=f("duration_predictor.int8.onnx"), text_encoder=f("text_encoder.int8.onnx"), vector_estimator=f("vector_estimator.int8.onnx"),
     vocoder=f("vocoder.int8.onnx"), tts_json=f("tts.json"), unicode_indexer=f("unicode_indexer.bin"), voice_style=f("voice.bin")))))
 lock = threading.Lock()
+ready = {}
 
 QUESTIONS = {
     "restaurants": "Combien j'ai dépensé en restaurants ce mois-ci ?",
     # « | » : une hésitation au milieu de la phrase.
     "hesite": "Combien j'ai dépensé | en transports ce mois-ci ?",
     "transports": "Et en transports ?",
+    "ok-restaurants": "OK Jarvis, combien j'ai dépensé en restaurants ce mois-ci ?",
+    "ok-resume": "OK Jarvis, donne-moi l'actu de mes stats.",
     "resume": "Donne-moi l'actu de mes stats.",
     "papote": "Tu as vu le match hier soir ?",
     "supprime": "Supprime la dépense sushi.",
@@ -64,7 +67,11 @@ class Service(BaseHTTPRequestHandler):
         r = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         text = re.sub(r"\[[^\]]*\]", " ", r["text"])
         t = time.time()
-        pcm = say(text, 2, 24000).tobytes()
+        # Une phrase déjà préparée part après le délai mesuré chez ElevenLabs : l'attente totale devient comparable.
+        if text not in ready:
+            ready[text] = say(text, 2, 24000).tobytes()
+        pcm = ready[text]
+        time.sleep(max(0, 0.25 - (time.time() - t)))
         print(f"{time.strftime('%H:%M:%S')} dit : {text.strip()} ({len(pcm) / 48000:.1f} s de voix, préparée en {time.time() - t:.1f} s)", flush=True)
         self.send_response(200), self.send_header("Transfer-Encoding", "chunked"), self.end_headers()
         try:

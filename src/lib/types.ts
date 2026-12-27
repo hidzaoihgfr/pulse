@@ -119,10 +119,17 @@ export interface JarvisAnswer {
   aloud?: string | null;
   /** un ordre vient d'être exécuté : la phrase ne doit pas être rejouée */
   done?: boolean;
-  /** phrase non comprise */
-  lost?: boolean;
-  /** au revoir : l'appel se termine une fois la réponse dite */
-  hangUp?: boolean;
+  /** ce qu'il vient de retenir, au passage */
+  kept?: MemoryFact | null;
+}
+/** Un souvenir de Jarvis : une phrase de l'utilisateur, mot pour mot. */
+export interface MemoryFact {
+  id: number;
+  kind: "vous" | "gout" | "jeu" | "projet" | "habitude";
+  text: string;
+  source: "demande" | "entendu" | "page";
+  /** secondes */
+  at: number;
 }
 /** Ce qui partirait chez Claude, montré avant chaque envoi. */
 export interface ClaudeDraft {
@@ -157,10 +164,12 @@ export interface VoiceConfig {
   /** voix ElevenLabs */
   voiceId: string;
   voiceName: string;
-  /** modèle rapide plutôt que le plus naturel */
-  fast: boolean;
-  /** respirations, pauses et ton (modèle naturel) */
+  /** live : expressif et immédiat ; studio : le plus beau, plus lent ; flash : sans expressions */
+  render: "live" | "studio" | "flash";
+  /** respirations, pauses et ton (sauf flash) */
   expressive: boolean;
+  /** le couper en parlant, et enchaîner sans redire « OK Jarvis » */
+  interrupt: boolean;
   speed: number;
   volume: number;
   duck: boolean;

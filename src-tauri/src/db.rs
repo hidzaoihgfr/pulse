@@ -92,6 +92,16 @@ const MIGRATIONS: &[&str] = &[
         until  INTEGER NOT NULL
     );
     "#,
+    // v4 : mémoire de Jarvis
+    r#"
+    CREATE TABLE IF NOT EXISTS memory (
+        id     INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind   TEXT NOT NULL,
+        text   TEXT NOT NULL,
+        source TEXT NOT NULL,
+        at     INTEGER NOT NULL
+    );
+    "#,
 ];
 
 impl Db {

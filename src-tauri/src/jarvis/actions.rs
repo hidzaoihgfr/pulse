@@ -3,9 +3,8 @@
 //! revenir en arrière. L'IA ne passe jamais par ici : elle ne peut ni valider ni exécuter.
 use super::command::{MediaAsk, Request, Target, THEM};
 use super::facts::{date as short_date, hour, money, near, Line};
-use super::intent;
 use super::tools::{capital, shorten};
-use super::voice;
+use super::{intent, memory, phrases, voice};
 use crate::{
     agenda::{self, Event, EventInput},
     db::Db,
@@ -37,6 +36,8 @@ pub enum Op {
     Page(&'static str),
     Open(launcher::Entry),
     Browse(launcher::Page),
+    Remember(memory::Kind, String),
+    Forget(Vec<memory::Fact>),
     /// Message à l'autre Pulse : (identifiant, nom, texte).
     Tell(String, String, String),
 }
@@ -51,6 +52,20 @@ pub struct Card {
     /// Suppression : un clic est exigé, la voix ne suffit pas.
     pub danger: bool,
     pub button: &'static str,
+}
+
+/// Plusieurs actions racontées comme une seule : « C'est fait » n'est dit qu'une fois.
+pub fn tell(said: &[String]) -> String {
+    let mut out: Vec<&str> = vec![];
+    let mut closed = false;
+    for s in said.iter().map(|s| s.as_str()).filter(|s| !s.is_empty()) {
+        let stock = phrases::NOTED.contains(&s) || phrases::DONE.contains(&s);
+        if !(out.contains(&s) || (stock && closed)) {
+            out.push(s);
+        }
+        closed |= stock;
+    }
+    out.join(" ")
 }
 
 #[derive(Clone, Debug)]
@@ -82,8 +97,8 @@ fn line(label: &str, value: impl Into<String>) -> Line {
 }
 
 fn plan(title: impl Into<String>, lines: Vec<Line>, button: &'static str, op: Op) -> Plan {
-    let danger = matches!(op, Op::DeleteTx(_) | Op::DeleteEvent(_)) || matches!(op, Op::Budget(_, 0));
-    let now = matches!(op, Op::Media(_) | Op::Page(_) | Op::Open(_) | Op::Browse(_)) || matches!(&op, Op::Setting { key, .. } if matches!(*key, "theme" | "accent" | "motion" | "scale" | "volume"));
+    let danger = matches!(op, Op::DeleteTx(_) | Op::DeleteEvent(_) | Op::Forget(_)) || matches!(op, Op::Budget(_, 0));
+    let now = matches!(op, Op::Media(_) | Op::Page(_) | Op::Open(_) | Op::Browse(_) | Op::Remember(..)) || matches!(&op, Op::Setting { key, .. } if matches!(*key, "theme" | "accent" | "motion" | "scale" | "volume"));
     Plan { card: Card { id: uuid::Uuid::new_v4().to_string(), title: title.into(), lines, danger, button }, op, now, said: String::new(), ask: "" }
 }
 
@@ -279,6 +294,16 @@ pub fn prepare(db: &Db, r: Request, now: NaiveDateTime) -> AppResult<Prepared> {
     let cur = currency.as_str();
     let today = now.date();
     Ok(match r {
+        Request::Remember(text) => Prepared::one("", plan("À retenir", vec![line("", text.clone())], "Retenir", Op::Remember(memory::sort(&text), text))),
+        Request::Forget(about) => {
+            let list = if about.is_empty() { memory::list(db)? } else { memory::find(db, &about)? };
+            let lines = list.iter().take(6).map(|f| line("", format!("« {} »", f.text))).collect();
+            match list.len() {
+                0 => Prepared::say("Je n'ai rien retenu là-dessus."),
+                1 => Prepared::ask(told(plan("À oublier", lines, "Oublier", Op::Forget(list)), "Un souvenir à effacer.", "Je l'oublie ?")),
+                n => Prepared::ask(told(plan("À oublier", lines, "Tout oublier", Op::Forget(list)), format!("{n} souvenirs à effacer."), "Je les oublie ?")),
+            }
+        }
         Request::AddTx { cents: None, .. } => Prepared::say("Il me manque le montant."),
         Request::AddTx { kind, cents: Some(amount_cents), category, label, date } => {
             let category = category.unwrap_or(match kind {
@@ -533,6 +558,8 @@ pub enum Undo {
     Budget(String, i64),
     Setting { area: &'static str, key: &'static str, value: Value },
     Volume(f32),
+    /// Souvenirs à remettre, et souvenir à retirer.
+    Memory(Vec<memory::Fact>, Option<i64>),
 }
 
 fn snapshot(db: &Db, table: &'static str, id: &str) -> AppResult<Row> {
@@ -545,7 +572,7 @@ fn snapshot(db: &Db, table: &'static str, id: &str) -> AppResult<Row> {
 /// Écrit en base. `None` pour une action qui n'y touche pas.
 fn write(db: &Db, op: &Op) -> AppResult<Option<(String, &'static str, Undo)>> {
     Ok(Some(match op {
-        Op::AddTx(t) => ("C'est noté.".into(), "finance", Undo::Remove("transactions", finance::add(db, t)?)),
+        Op::AddTx(t) => (phrases::pick(phrases::NOTED).into(), "finance", Undo::Remove("transactions", finance::add(db, t)?)),
         Op::EditTx(id, t) => {
             let old = snapshot(db, "transactions", id)?;
             finance::update(db, id, t)?;
@@ -567,10 +594,20 @@ fn write(db: &Db, op: &Op) -> AppResult<Option<(String, &'static str, Undo)>> {
             agenda::delete(db, id)?;
             ("C'est supprimé.".into(), "agenda", Undo::Restore("events", old))
         }
+        Op::Remember(kind, text) => match memory::add(db, *kind, text, "demande")? {
+            Some(id) => (phrases::pick(&["Je m'en souviendrai.", "C'est retenu.", "Je le garde en tête."]).into(), "memory", Undo::Memory(vec![], Some(id))),
+            None => ("Je le savais déjà.".into(), "memory", Undo::Memory(vec![], None)),
+        },
+        Op::Forget(facts) => {
+            for f in facts {
+                memory::forget(db, f.id)?;
+            }
+            (phrases::pick(&["C'est oublié.", "Effacé de ma mémoire."]).into(), "memory", Undo::Memory(facts.clone(), None))
+        }
         Op::Budget(c, cents) => {
             let old = budget(db, c)?.unwrap_or(0);
             finance::set_budget(db, c, *cents)?;
-            ((if *cents > 0 { "C'est fait." } else { "C'est supprimé." }).into(), "finance", Undo::Budget(c.clone(), old))
+            ((if *cents > 0 { phrases::pick(phrases::DONE) } else { "C'est supprimé." }).into(), "finance", Undo::Budget(c.clone(), old))
         }
         _ => return Ok(None),
     }))
@@ -588,6 +625,11 @@ fn revert(db: &Db, u: &Undo) -> AppResult<Option<&'static str>> {
             let marks = vec!["?"; row.len()].join(", ");
             db.0.lock().execute(&format!("INSERT OR REPLACE INTO {table}({cols}) VALUES({marks})"), params_from_iter(row.iter().map(|(_, v)| v)))?;
             topic(table)
+        }
+        Undo::Memory(back, added) => {
+            back.iter().try_for_each(|f| memory::restore(db, f))?;
+            added.map(|id| memory::forget(db, id)).transpose()?;
+            "memory"
         }
         Undo::Budget(c, cents) => {
             finance::set_budget(db, c, *cents)?;
@@ -624,6 +666,8 @@ fn set_volume(app: &AppHandle, percent: i64) -> AppResult<()> {
     media::send(app, media::MediaCommand::SetVolume { value: percent.clamp(0, 100) as f32 / 100.0 })
 }
 
+const OPENED: &[&str] = &["J'ouvre {}.", "{}, tout de suite.", "Je lance {}."];
+
 pub fn execute(app: &AppHandle, op: &Op) -> AppResult<(String, Option<Undo>)> {
     if let Some((text, topic, undo)) = write(&app.state::<Db>(), op)? {
         changed(app, topic);
@@ -632,7 +676,7 @@ pub fn execute(app: &AppHandle, op: &Op) -> AppResult<(String, Option<Undo>)> {
     Ok(match op {
         Op::Setting { area, key, value } => {
             let old = set_setting(app, area, key, value.clone())?;
-            ("C'est fait.".into(), Some(Undo::Setting { area, key, value: old }))
+            (phrases::pick(phrases::DONE).into(), Some(Undo::Setting { area, key, value: old }))
         }
         Op::Media(m) => {
             let state = media::current(app);
@@ -647,12 +691,12 @@ pub fn execute(app: &AppHandle, op: &Op) -> AppResult<(String, Option<Undo>)> {
             };
             if let Some(v) = target {
                 set_volume(app, v)?;
-                return Ok((format!("Volume à {v} %."), state.volume.map(Undo::Volume)));
+                return Ok((phrases::with(&["Volume à {} %.", "Voilà, {} %.", "C'est à {} %."], &v.to_string()), state.volume.map(Undo::Volume)));
             }
             let (cmd, text) = match m {
-                MediaAsk::Play => (media::MediaCommand::Play, "C'est reparti."),
+                MediaAsk::Play => (media::MediaCommand::Play, phrases::pick(&["C'est reparti.", "Musique."])),
                 MediaAsk::Pause => (media::MediaCommand::Pause, "En pause."),
-                MediaAsk::Next => (media::MediaCommand::Next, "Suivante."),
+                MediaAsk::Next => (media::MediaCommand::Next, phrases::pick(&["Suivante.", "On passe à la suivante."])),
                 _ => (media::MediaCommand::Previous, "On revient en arrière."),
             };
             media::send(app, cmd)?;
@@ -665,11 +709,11 @@ pub fn execute(app: &AppHandle, op: &Op) -> AppResult<(String, Option<Undo>)> {
         }
         Op::Open(e) => {
             launcher::open(e)?;
-            (format!("J'ouvre {}.", e.name), None)
+            (phrases::with(OPENED, &e.name), None)
         }
         Op::Browse(p) => {
             launcher::browse(app, &p.url)?;
-            (if p.search { "Voilà ce que je trouve.".into() } else { format!("J'ouvre {}.", p.label) }, None)
+            (if p.search { "Voilà ce que je trouve.".into() } else { phrases::with(OPENED, &p.label) }, None)
         }
         Op::Tell(id, _, text) => {
             friends::send(app, id, text)?;
@@ -731,7 +775,7 @@ mod tests {
         assert_eq!(ask(&db, "Ajoute 12 euros de parking").say, "12\u{a0}€ pour Parking, aujourd'hui. Je note ?");
         assert_eq!(dump(&db, "transactions"), before, "rien n'est écrit avant la validation");
         let (text, _, undo) = write(&db, &p.op).unwrap().unwrap();
-        assert_eq!(text, "C'est noté.");
+        assert!(phrases::NOTED.contains(&text.as_str()));
         assert_eq!(dump(&db, "transactions").len(), 1);
         // Saisie une seconde fois : signalé.
         assert!(get(&only(ask(&db, "Ajoute une dépense de 25 euros chez Lidl hier")), "Attention").contains("identique"));

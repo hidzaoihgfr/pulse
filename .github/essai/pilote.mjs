@@ -96,7 +96,7 @@ if (process.env.PULSE_VOIX) {
   };
 
   await step("appel, voix d'essai", async () => {
-    await voice({ wake: false, volume: 0.35, fast: true });
+    await voice({ wake: false, volume: 0.35, render: "flash" });
     await call("voice_key", { key: "sk_essai" });
     return call("voice_choose", { id: "AAAAAAAAAAAAAAAAAAAA" });
   });
@@ -179,6 +179,41 @@ if (process.env.PULSE_VOIX) {
     const f = look();
     return expect(!(await state()) && !f.visible, "la croix ne raccroche pas", f) + " " + said.slice(0, 120);
   });
+  // Hors appel : « OK Jarvis », puis on le coupe en parlant, puis on enchaîne sans redire son nom.
+  await step("OK Jarvis, une question d'une traite", async () => {
+    await call("jarvis_reset");
+    await voice({ wake: true, interrupt: true });
+    await until("à l'écoute", async () => JSON.parse(await call("voice_status")).wakeOn, 20000);
+    await wait(1500);
+    const n = (await talk()).length;
+    await play("ok-restaurants");
+    await until("réponse", async () => (await talk()).length > n && (await talk()).at(-1).includes("74,50"));
+    return (await talk()).at(-1);
+  });
+  await step("OK Jarvis, enchaîner sans redire son nom", async () => {
+    await silent();
+    await wait(600);
+    look(true);
+    await play("transports");
+    await answer("transport");
+    return (await talk()).join(" | ");
+  });
+  await step("OK Jarvis, il se tait et rend le micro", async () => {
+    await silent();
+    await until("écoute refermée", async () => !(await bar.locator('[placeholder="Vous pouvez enchaîner…"]').count()), 12000);
+    const seen = await talk();
+    return expect(seen.length === 2, "il s'est répondu à lui-même", seen);
+  });
+  await step("OK Jarvis, le couper en parlant", async () => {
+    await play("ok-resume");
+    await until("il parle", async () => bar.locator('[placeholder="Jarvis parle…"], text=/Couper la voix/').count(), 20000);
+    await wait(1200);
+    const t = Date.now();
+    await play("stop");
+    await until("silence", async () => !(await bar.locator("text=/Couper la voix/").count()), 4000);
+    return `coupé ${Date.now() - t} ms après le début de « attends, stop »`;
+  });
+  await step("OK Jarvis, refermé", async () => { await voice({ wake: false }); await wait(7000); await call("jarvis_hide"); });
   await step("nouveautés, déjà vues sur une installation neuve", async () => expect((await call("settings_get", { key: "app.newsSeen" })) === JSON.stringify((await call("app_info").then(JSON.parse)).version), "version vue", await call("settings_get", { key: "app.newsSeen" })));
 }
 
@@ -197,7 +232,7 @@ await step("messages, code", async () => {
   return "code créé";
 });
 for (const n of ["Business", "Finances", "Agenda", "Messages", "PC", "Média", "Accueil", "Paramètres"]) await step(`page ${n}`, async () => { await go(n); await wait(1200); });
-for (const question of ["éteins la musique", "ouvre calculator", "va sur youtube", "ouvre un truc inconnu", "j'ai des messages ?", "envoie à Sam : j'arrive", "mets le thème clair", "combien j'ai dépensé ce mois-ci", "quelles sont les actualités ?", "parle-moi du premier", "l'actualité mondiale", "quel temps fait-il ?", "à Lyon", "et demain ?", "c'est qui Clint Eastwood ?"]) await step(`Jarvis : ${question}`, () => call("jarvis_ask", { question }));
+for (const question of ["éteins la musique", "ouvre calculator", "va sur youtube", "ouvre un truc inconnu", "retiens que mon frère s'appelle Tom", "j'adore le rap français", "qu'est-ce que tu sais de moi ?", "bonjour Jarvis", "j'ai des messages ?", "envoie à Sam : j'arrive", "mets le thème clair", "combien j'ai dépensé ce mois-ci", "quelles sont les actualités ?", "parle-moi du premier", "l'actualité mondiale", "quel temps fait-il ?", "à Lyon", "et demain ?", "c'est qui Clint Eastwood ?"]) await step(`Jarvis : ${question}`, () => call("jarvis_ask", { question }));
 for (let i = 1; i <= 4; i++) {
   await step(`fermeture ${i}`, quit);
   await step(`relance ${i}`, async () => { await start(); await wait(9000); });

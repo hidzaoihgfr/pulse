@@ -1,9 +1,9 @@
-import { Activity, ArrowUp, AudioLines, ChevronDown, ExternalLink, Eraser, Mic, Phone, Sparkles, Square, TriangleAlert, VolumeX, X } from "lucide-react";
+import { Activity, ArrowUp, AudioLines, Brain, ChevronDown, ExternalLink, Eraser, Mic, Phone, Sparkles, Square, TriangleAlert, VolumeX, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { errorMessage, invoke, listen, openExternal } from "../lib/ipc";
 import { useApp } from "../lib/store";
-import type { ClaudeDraft, JarvisAnswer, JarvisBlock } from "../lib/types";
+import type { ClaudeDraft, JarvisAnswer, JarvisBlock, MemoryFact } from "../lib/types";
 import { ActionCards, UndoButton } from "./Actions";
 import { CallControls, CallPill, type CallState } from "./CallPill";
 import { Consent, type Choice } from "./Consent";
@@ -22,8 +22,8 @@ interface Exchange {
 const IDEAS = ["L'actu de mes stats", "Combien en restaurants ce mois-ci ?", "Qu'est-ce que j'ai demain ?"];
 const GAME_IDEAS = ["Derniers buffs et nerfs", "État du PC", "L'actu de mes stats"];
 
-/** Bloc des messages reçus, écrit par Pulse. */
-const MESSAGES = "Messages non lus";
+/** Blocs personnels écrits par Pulse : montrés d'emblée, jamais proposés à Claude. */
+const PRIVATE = ["Messages non lus", "Ce que je sais de vous"];
 
 function Data({ block }: { block: JarvisBlock }) {
   return (
@@ -38,7 +38,7 @@ function Data({ block }: { block: JarvisBlock }) {
         <dl>
           {block.lines.map((l, i) => (
             <div key={i}>
-              <dt>{l.label}</dt>
+              {l.label && <dt>{l.label}</dt>}
               <dd className="num">{l.value}</dd>
             </div>
           ))}
@@ -54,10 +54,22 @@ function Data({ block }: { block: JarvisBlock }) {
   );
 }
 
+/** Ce qu'il vient de retenir : visible aussitôt, et effaçable d'un clic. */
+function Kept({ fact }: { fact: MemoryFact }) {
+  const [gone, setGone] = useState(false);
+  if (gone) return <div className="jv-note">C'est oublié.</div>;
+  return (
+    <div className="jv-note jv-kept">
+      <Brain size={13} /> <span className="ellipsis">Retenu : « {fact.text} »</span>
+      <button type="button" className="jv-toggle" onClick={() => invoke("memory_forget", { id: fact.id }).then(() => setGone(true)).catch(() => {})}>Oublier</button>
+    </div>
+  );
+}
+
 function Reply({ x, last, onClaude, onConfirm, onDrop, onUndo }: { x: Exchange; last: boolean; onClaude?: () => void; onConfirm: (id?: string) => void; onDrop: () => void; onUndo: () => void }) {
   const a = x.answer;
   // Sans IA pour les résumer, les notes d'un jeu sont la réponse : elles s'affichent d'emblée.
-  const [open, setOpen] = useState(() => !!a && last && a.by === "pulse" && a.blocks.some((b) => b.excerpt || b.title === MESSAGES));
+  const [open, setOpen] = useState(() => !!a && last && a.by === "pulse" && a.blocks.some((b) => b.excerpt || PRIVATE.includes(b.title)));
   if (!a) return x.error ? <div className="jv-answer jv-error">{x.error}</div> : null;
   const useful = a.blocks.filter((b) => b.lines.length || b.excerpt || b.alerts.length);
   return (
@@ -80,6 +92,7 @@ function Reply({ x, last, onClaude, onConfirm, onDrop, onUndo }: { x: Exchange; 
       )}
       {x.error && <div className="jv-error">{x.error}</div>}
       {a.actions.length > 0 && <ActionCards answer={a} onConfirm={onConfirm} onDrop={onDrop} />}
+      {a.kept && last && <Kept key={a.kept.id} fact={a.kept} />}
       {a.undo && last && (
         <div style={{ marginTop: 6 }}>
           <UndoButton onUndo={onUndo} />
@@ -106,7 +119,7 @@ function Reply({ x, last, onClaude, onConfirm, onDrop, onUndo }: { x: Exchange; 
 }
 
 /** Réponse à un ordre, et non à une question : Claude n'a rien à y ajouter. Les messages reçus ne le regardent pas. */
-const isAction = (a?: JarvisAnswer) => !!a && a.by === "pulse" && !a.suggest && (a.blocks.length === 0 || a.blocks[0].title === MESSAGES);
+const isAction = (a?: JarvisAnswer) => !!a && a.by === "pulse" && !a.suggest && (a.blocks.length === 0 || PRIVATE.includes(a.blocks[0].title));
 
 /** Barres qui suivent le niveau du micro. */
 function Meter({ level }: { level: number }) {
@@ -117,14 +130,6 @@ function Meter({ level }: { level: number }) {
       ))}
     </span>
   );
-}
-
-/** Ce que Jarvis dit : sa réponse, et ce qu'il attend. Claude ne part jamais sans un clic. */
-function aloud(a: JarvisAnswer, claude: boolean) {
-  if (a.aloud) return a.aloud;
-  // La phrase dit déjà tout ce qui va changer : on peut répondre « oui » sans regarder l'écran.
-  if (a.actions.length) return a.actions.some((c) => c.danger) && !a.exclusive ? `${a.text} Il me faut un clic.` : a.text;
-  return a.suggest && claude && !a.text.includes("Claude") ? `${a.text} Claude saura peut-être, d'un clic.` : a.text;
 }
 
 /** Question comprise. `follows` : dite dans la foulée de la précédente, avant toute réponse. */
@@ -139,8 +144,6 @@ const join = (a: string, b: string) => `${a.replace(/[\s.,!?…]+$/, "")} ${LINK
 
 /** En appel, la barre se range d'elle-même après ce délai sans rien de nouveau. */
 const TUCK_AFTER = 7_000;
-/** En appel, « je ne sais pas faire » n'est dit qu'une fois dans ce délai : on parle peut-être à quelqu'un d'autre. */
-const LOST_EVERY = 90_000;
 
 export function Bar() {
   const load = useApp((s) => s.load);
@@ -156,11 +159,12 @@ export function Bar() {
   /** Appel en cours, et barre réduite en pastille. */
   const [call, setCall] = useState<CallState | null>(null);
   const [pill, setPill] = useState(false);
+  /** Hors appel : le micro reste ouvert un instant, on peut le couper ou enchaîner. */
+  const [follow, setFollow] = useState(false);
   /** Dernière question posée : `done` si un ordre a déjà été exécuté. */
   const last = useRef<{ id: number; question: string; done: boolean } | null>(null);
   const inCall = useRef(false);
   inCall.current = !!call;
-  const lostAt = useRef(0);
   const [hovered, setHovered] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -204,6 +208,7 @@ export function Bar() {
         // La barre dépliée laisse le temps de lire, puis se retire si on ne s'en sert pas.
         if (!error) window.setTimeout(() => !inCall.current && invoke("jarvis_rest").catch(() => {}), 2500);
       }),
+      listen<boolean>("voice://follow", setFollow),
       listen("jarvis://tuck", () => {
         flushSync(() => setPill(true));
         invoke("jarvis_resize", { height: 0, pill: true }).catch(() => {});
@@ -353,28 +358,17 @@ export function Bar() {
     setStep("Un instant…");
     const finish = (p: Partial<Exchange> | null) => (p ? patch(id, p) : setTalk((t) => t.filter((x) => x.id !== id)));
     try {
-      const answer = await invoke<JarvisAnswer | null>("jarvis_ask", { question });
-      if (answer?.lost && call && spoken) {
-        const again = Date.now() - lostAt.current < LOST_EVERY;
-        lostAt.current = Date.now();
-        if (again) return finish(null);
-      }
+      // Posée à la voix, la réponse est dite à mesure qu'elle s'écrit.
+      const answer = await invoke<JarvisAnswer | null>("jarvis_ask", { question, spoken });
       finish(answer ? { answer } : null);
       if (answer) setPill(false);
       // Un clic est nécessaire : la barre se montre, même par-dessus un jeu.
       if (call && answer?.actions.some((c) => c.danger || answer.exclusive)) invoke("jarvis_reveal").catch(() => {});
       if (answer && last.current?.id === id) last.current.done = !!answer.done;
-      if (!answer) {
-        if (!spoken) setText(question);
-      } else if (loud) {
-        const said = say(aloud(answer, claude));
-        // « Au revoir » : on raccroche une fois la politesse rendue.
-        if (answer.hangUp) said.then(() => invoke("voice_call_stop")).catch(() => {});
-      }
+      if (!answer && !spoken) setText(question);
     } catch (e) {
       finish({ error: errorMessage(e) });
       setPill(false);
-      if (loud) say("Petit souci, regardez l'écran.");
     } finally {
       setStep(null);
       input.current?.focus();
@@ -401,10 +395,10 @@ export function Bar() {
   // Affichée pour la voix, donc sans la main : la barre se retire seule une fois l'échange fini.
   useEffect(() => {
     // En appel, il écoute sans arrêt : seule sa voix retient la barre.
-    if (busy || pending || cards || hovered || small || (call ? voice.state === "speaking" : voice.state !== "idle" && voice.state !== "error")) return;
+    if (busy || pending || cards || hovered || small || follow || (call ? voice.state === "speaking" : voice.state !== "idle" && voice.state !== "error")) return;
     const id = window.setTimeout(() => invoke("jarvis_rest").catch(() => {}), call ? TUCK_AFTER : 12_000);
     return () => window.clearTimeout(id);
-  }, [busy, pending, cards, hovered, voice.state, talk, small, !!call]);
+  }, [busy, pending, cards, hovered, voice.state, talk, small, follow, !!call]);
 
   const startCall = async () => {
     setVoice({ state: "idle", level: 0 });
@@ -447,7 +441,7 @@ export function Bar() {
   const listening = !call && (voice.state === "listening" || voice.state === "understanding");
   const speaking = voice.state === "speaking";
   const status = !call
-    ? voice.state === "listening" ? "Je vous écoute…" : voice.state === "understanding" ? "Je comprends…" : game ? `Une question pendant ${game} ?` : "Demandez à Jarvis…"
+    ? voice.state === "listening" ? "Je vous écoute…" : voice.state === "understanding" ? "Je comprends…" : follow ? "Vous pouvez enchaîner…" : game ? `Une question pendant ${game} ?` : "Demandez à Jarvis…"
     : !call.live ? "Connexion…" : busy ? "Un instant…" : speaking ? "Jarvis parle…" : call.muted ? "Micro coupé" : "Je vous écoute…";
   const meter = voice.state === "listening" && !busy && !call?.muted && <Meter level={voice.level} />;
 
@@ -468,7 +462,7 @@ export function Bar() {
           }}
         >
           <span className={`jv-logo ${busy || voice.state === "understanding" || (call && speaking) ? "busy" : ""}`}>
-            {call ? <AudioLines size={19} strokeWidth={2.3} /> : voice.state === "listening" ? <Mic size={19} strokeWidth={2.3} /> : <Activity size={19} strokeWidth={2.3} />}
+            {call ? <AudioLines size={19} strokeWidth={2.3} /> : voice.state === "listening" || follow ? <Mic size={19} strokeWidth={2.3} /> : <Activity size={19} strokeWidth={2.3} />}
           </span>
           <input
             ref={input}

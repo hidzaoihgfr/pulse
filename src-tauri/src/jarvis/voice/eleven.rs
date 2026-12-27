@@ -84,10 +84,43 @@ pub fn voice_id(text: &str) -> Option<String> {
     ID.find(text.trim()).map(|m| m.as_str().to_string())
 }
 
+/// Comment la voix est fabriquée. Mesuré le 27/12/2026, connexion ouverte : premier son en 0,24 s, 0,65 s et 0,21 s.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Render {
+    /// Expressif et immédiat : la conversation.
+    #[default]
+    Live,
+    /// Le plus beau, plus long à démarrer.
+    Studio,
+    /// Sans expressions, vitesse réglable.
+    Flash,
+}
+
+impl Render {
+    pub fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "live" => Render::Live,
+            "studio" => Render::Studio,
+            "flash" => Render::Flash,
+            _ => return None,
+        })
+    }
+    fn model(self) -> &'static str {
+        match self {
+            Render::Live => "eleven_v4_turbo",
+            Render::Studio => "eleven_v4",
+            Render::Flash => "eleven_flash_v2_5",
+        }
+    }
+    /// Joue les indications entre crochets ; un autre modèle les lirait à voix haute.
+    pub fn is_expressive(self) -> bool {
+        self != Render::Flash
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Style {
-    /// Modèle rapide : réponse plus prompte, deux fois moins de crédits, vitesse réglable.
-    pub fast: bool,
+    pub render: Render,
     pub speed: f32,
 }
 
@@ -103,6 +136,11 @@ impl Service {
     pub fn saved() -> AppResult<Self> {
         let key = secrets::get(SECRET)?.filter(|k| !k.is_empty()).ok_or_else(|| AppError::msg("Ajoutez votre clé ElevenLabs dans Paramètres, Voix."))?;
         Ok(Self::new(&key))
+    }
+
+    /// Ouvre la connexion à l'avance, sans rien demander d'utile : la première réponse n'attend plus ce détour.
+    pub async fn wake(&self) {
+        let _ = HTTP.head(&self.url).timeout(std::time::Duration::from_secs(4)).send().await;
     }
 
     /// Teste la clé sans rien dépenser. Une clé limitée à la synthèse vocale est valable.
@@ -123,13 +161,16 @@ impl Service {
     }
 
     /// Fait lire un texte. La voix arrive par morceaux, donnés à `each` : on l'entend sans attendre la fin.
-    pub async fn say(&self, voice: &str, text: &str, style: Style, mut each: impl FnMut(&[f32])) -> Result<Sound, Refusal> {
-        let body = if style.fast {
-            json!({ "text": text, "model_id": "eleven_flash_v2_5", "language_code": "fr", "voice_settings": { "speed": style.speed } })
-        } else {
-            // La vitesse n'existe pas pour ce modèle : il garde le rythme de la voix.
-            json!({ "text": text, "model_id": "eleven_v4", "language_code": "fr" })
-        };
+    /// `before` : ce qui vient d'être dit, pour que l'intonation continue.
+    pub async fn say(&self, voice: &str, text: &str, before: &str, style: Style, mut each: impl FnMut(&[f32])) -> Result<Sound, Refusal> {
+        let mut body = json!({ "text": text, "model_id": style.render.model(), "language_code": "fr" });
+        if style.render == Render::Flash {
+            // La vitesse n'existe que pour ce modèle : les autres gardent le rythme de la voix.
+            body["voice_settings"] = json!({ "speed": style.speed });
+        }
+        if !before.is_empty() {
+            body["previous_text"] = json!(before);
+        }
         let ask = |end: &str| send(HTTP.post(format!("{}/v1/text-to-speech/{voice}{end}", self.url)).query(&[("output_format", "pcm_24000")]).header("xi-api-key", &self.key).json(&body));
         let mut r = match ask("/stream").await {
             // Refus sans rapport avec la clé, la voix ou l'abonnement : on demande le son entier, comme avant.
@@ -178,7 +219,7 @@ mod tests {
     fn at(url: String) -> Service {
         Service { url, key: "cle".into() }
     }
-    const CALM: Style = Style { fast: false, speed: 1.0 };
+    const CALM: Style = Style { render: Render::Live, speed: 1.0 };
 
     #[tokio::test]
     async fn talks_to_the_service() {
@@ -190,16 +231,16 @@ mod tests {
         let pcm = [16384i16.to_le_bytes(), (-32768i16).to_le_bytes()].concat();
         let (url, h) = serve("200 OK", pcm.clone()).await;
         let mut heard = vec![];
-        let s = at(url).say("abc", "bonjour", CALM, |x| heard.extend_from_slice(x)).await.unwrap();
+        let s = at(url).say("abc", "bonjour", "", CALM, |x| heard.extend_from_slice(x)).await.unwrap();
         assert_eq!((s.samples, s.rate), (vec![0.5, -1.0], RATE));
         assert_eq!(heard, [0.5, -1.0], "entendu au fur et à mesure");
         let sent = h.await.unwrap();
-        assert!(sent.starts_with("POST /v1/text-to-speech/abc/stream?output_format=pcm_24000") && sent.contains("bonjour") && sent.contains("eleven_v4") && !sent.contains("speed"), "{sent}");
+        assert!(sent.starts_with("POST /v1/text-to-speech/abc/stream?output_format=pcm_24000") && sent.contains("bonjour") && sent.contains("\"eleven_v4_turbo\"") && !sent.contains("speed") && !sent.contains("previous_text"), "{sent}");
 
         let (url, h) = serve("200 OK", pcm).await;
-        at(url).say("abc", "bonjour", Style { fast: true, speed: 1.1 }, |_| {}).await.unwrap();
+        at(url).say("abc", "bonjour", "Et avant ?", Style { render: Render::Flash, speed: 1.1 }, |_| {}).await.unwrap();
         let sent = h.await.unwrap();
-        assert!(sent.contains("eleven_flash_v2_5") && sent.contains("\"speed\":1.1"), "{sent}");
+        assert!(sent.contains("eleven_flash_v2_5") && sent.contains("\"speed\":1.1") && sent.contains("Et avant ?"), "{sent}");
     }
 
     /// Un modèle qui ne se lit pas au fil de l'eau : le son entier est demandé à la place.
@@ -222,7 +263,7 @@ mod tests {
             }
             paths
         });
-        assert_eq!(at(url).say("abc", "x", CALM, |_| {}).await.unwrap().samples, [0.5]);
+        assert_eq!(at(url).say("abc", "x", "", CALM, |_| {}).await.unwrap().samples, [0.5]);
         assert_eq!(h.await.unwrap(), ["/v1/text-to-speech/abc/stream?output_format=pcm_24000", "/v1/text-to-speech/abc?output_format=pcm_24000"]);
     }
 
@@ -240,7 +281,7 @@ mod tests {
             ("500 Oops", "", "", "débordé"),
         ] {
             let (url, _h) = serve(http, body(status, code)).await;
-            let e: AppError = at(url).say("abc", "x", CALM, |_| {}).await.err().unwrap().into();
+            let e: AppError = at(url).say("abc", "x", "", CALM, |_| {}).await.err().unwrap().into();
             assert!(e.to_string().contains(want), "{status} : {e}");
         }
         // Voix hors du compte : pas encore un échec, l'essai tranchera.
@@ -276,14 +317,14 @@ mod tests {
         println!("voix connue : {:?}", s.name("JBFqnCBsd6RMkjVDRZzb").await.unwrap());
         assert_eq!(s.name("AAAAAAAAAAAAAAAAAAAA").await.unwrap(), None);
         // Une voix qui n'existe pas est refusée avant toute lecture : rien n'est dépensé.
-        let e: AppError = s.say("AAAAAAAAAAAAAAAAAAAA", "x", CALM, |_| {}).await.err().unwrap().into();
+        let e: AppError = s.say("AAAAAAAAAAAAAAAAAAAA", "x", "", CALM, |_| {}).await.err().unwrap().into();
         assert!(e.to_string().contains("Voix introuvable"), "{e}");
         if let Ok(voice) = std::env::var("PULSE_TEST_ELEVENLABS_VOICE") {
             let ears = std::env::var("PULSE_TEST_VOICE").ok().map(|r| super::super::engine::Ears::load(std::path::Path::new(&r)).unwrap());
             for (n, text) in std::env::var("PULSE_TEST_ELEVENLABS_SAY").unwrap_or("Vous avez dépensé 74,50 € en restaurants. Le budget est dépassé de 14,50 €.".into()).split('|').enumerate() {
                 let sent = super::super::tone::direct(&super::super::spoken::plain(text), n);
                 let t = std::time::Instant::now();
-                let sound = s.say(&voice, &sent, CALM, |_| {}).await.unwrap();
+                let sound = s.say(&voice, &sent, "", CALM, |_| {}).await.unwrap();
                 println!("envoyé  : {sent}\n   {:.1} s de son en {:.1} s", sound.seconds(), t.elapsed().as_secs_f32());
                 if let Some(e) = &ears {
                     println!("entendu : {}", e.hear(&sound));

@@ -4,6 +4,7 @@
 //! premières secondes passent par la reconnaissance vocale française. Sans « OK Jarvis », elles sont
 //! oubliées aussitôt. Les détecteurs de mot-clé tout prêts, entraînés sur l'anglais, manquaient
 //! presque toujours l'accent français (essais du 22/12/2026).
+use super::call::{loudness, pause};
 use super::heard;
 use crate::error::{AppError, AppResult};
 use sherpa_onnx::{VadModelConfig, VoiceActivityDetector};
@@ -23,8 +24,8 @@ const fn secs(tenths: usize) -> usize {
 const BEFORE: usize = secs(7);
 const FIRST_LOOK: usize = BEFORE + secs(16);
 const SECOND_LOOK: usize = BEFORE + secs(26);
-/// Silence qui termine la question (en plus du délai du détecteur).
-const PAUSE: usize = secs(7);
+/// Silence du détecteur : en dessous, « OK… Jarvis » serait coupé en deux.
+const SILENCE: f32 = 0.35;
 /// Temps laissé pour poser la question après « OK Jarvis ».
 const PATIENCE: usize = secs(60);
 const LONGEST: usize = secs(150);
@@ -54,8 +55,8 @@ enum State {
     Ignore,
     /// Voix plus forte que ce fond : niveau du fond, et blocs redevenus calmes.
     Burst(f32, usize),
-    /// Blocs de silence, et si ce silence a déjà été examiné.
-    Question { quiet: usize, seen: bool },
+    /// Silence en cours, et ce qui a été compris jusque-là.
+    Question { quiet: usize, draft: Option<String> },
 }
 
 pub struct Wake {
@@ -65,6 +66,11 @@ pub struct Wake {
     /// Niveau des derniers blocs.
     levels: VecDeque<f32>,
     state: State,
+    /// Niveau de la dernière question : la conversation qui suit s'y réfère.
+    pub level: f32,
+    /// Silence laissé avant de répondre, lu par les essais.
+    #[cfg_attr(not(feature = "essai"), allow(dead_code))]
+    pub waited: std::time::Duration,
 }
 
 /// Niveau des trois derniers blocs (environ 0,1 s).
@@ -82,8 +88,8 @@ fn floor(l: &VecDeque<f32>) -> Option<f32> {
     Some(v[v.len() * 6 / 10])
 }
 
-/// Détecteur de parole. `folder` : dossier des modèles de voix, où son fichier est posé.
-pub fn detector(folder: &Path) -> AppResult<VoiceActivityDetector> {
+/// Détecteur de parole. `folder` : dossier des modèles de voix, où son fichier est posé. `silence` : en secondes, ce qui finit une phrase.
+pub fn detector(folder: &Path, silence: f32) -> AppResult<VoiceActivityDetector> {
     let file = folder.join("silero_vad.onnx");
     if std::fs::metadata(&file).map(|m| m.len() != VAD.len() as u64).unwrap_or(true) {
         std::fs::write(&file, VAD)?;
@@ -92,7 +98,7 @@ pub fn detector(folder: &Path) -> AppResult<VoiceActivityDetector> {
     c.silero_vad.model = Some(file.to_string_lossy().into_owned());
     c.silero_vad.threshold = 0.5;
     c.silero_vad.min_speech_duration = 0.1;
-    c.silero_vad.min_silence_duration = 0.35;
+    c.silero_vad.min_silence_duration = silence;
     c.silero_vad.max_speech_duration = 60.0;
     c.silero_vad.window_size = BLOCK as i32;
     VoiceActivityDetector::create(&c, 70.0).ok_or_else(|| AppError::msg("Le détecteur de parole n'a pas pu démarrer."))
@@ -100,7 +106,7 @@ pub fn detector(folder: &Path) -> AppResult<VoiceActivityDetector> {
 
 impl Wake {
     pub fn new(folder: &Path) -> AppResult<Self> {
-        Ok(Wake { vad: detector(folder)?, before: VecDeque::new(), clip: vec![], levels: VecDeque::new(), state: State::Idle })
+        Ok(Wake { vad: detector(folder, SILENCE)?, before: VecDeque::new(), clip: vec![], levels: VecDeque::new(), state: State::Idle, level: 0.0, waited: Default::default() })
     }
 
     /// Oublie tout ce qui a été entendu.
@@ -148,7 +154,7 @@ impl Wake {
                 }
                 let text = hear(&self.clip);
                 if heard::after_wake(&text).is_some() {
-                    self.state = State::Question { quiet: 0, seen: false };
+                    self.state = State::Question { quiet: 0, draft: None };
                     return Step::Woke;
                 }
                 // « OK… » dit lentement : on laisse le temps de finir.
@@ -178,29 +184,33 @@ impl Wake {
                     return Step::Nothing;
                 }
                 if self.clip.len() >= secs(6) && heard::after_wake(&hear(&self.clip)).is_some() {
-                    self.state = State::Question { quiet: 0, seen: false };
+                    self.state = State::Question { quiet: 0, draft: None };
                     return Step::Woke;
                 }
                 self.levels.clear();
                 self.state = State::Ignore;
             }
-            State::Question { quiet, seen } => {
+            State::Question { quiet, draft } => {
                 self.clip.extend(block);
                 if speaking {
-                    (*quiet, *seen) = (0, false);
-                } else {
-                    *quiet += block.len();
+                    (*quiet, *draft) = (0, None);
+                    if self.clip.len() < LONGEST {
+                        return Step::Nothing;
+                    }
                 }
+                *quiet += block.len();
                 let (quiet_now, late) = (*quiet, self.clip.len() >= LONGEST);
-                if late || (quiet_now >= PAUSE && !*seen) {
-                    *seen = true;
+                if draft.is_none() {
                     let text = hear(&self.clip);
                     // Relu en entier, « OK Jarvis » peut être transcrit autrement : on garde alors tout.
-                    let question = heard::after_wake(&text).unwrap_or(text);
-                    if question.chars().filter(|c| c.is_alphanumeric()).count() > 1 {
-                        self.reset();
-                        return Step::Question(question);
-                    }
+                    *draft = Some(heard::after_wake(&text).unwrap_or(text));
+                }
+                let question = draft.clone().unwrap_or_default();
+                if question.chars().filter(|c| c.is_alphanumeric()).count() > 1 && (late || quiet_now >= pause(&question)) {
+                    self.level = loudness(&self.clip);
+                    self.waited = std::time::Duration::from_millis(quiet_now as u64 * 1000 / RATE as u64) + std::time::Duration::from_secs_f32(SILENCE);
+                    self.reset();
+                    return Step::Question(question);
                 }
                 if late || quiet_now >= PATIENCE {
                     self.reset();

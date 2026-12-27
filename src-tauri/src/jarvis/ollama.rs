@@ -9,7 +9,8 @@ pub const URL: &str = "http://127.0.0.1:11434";
 pub const SUGGESTED: &[(&str, &str)] = &[("qwen3:8b", "5,2 Go, le plus fiable"), ("qwen3:4b", "2,5 Go, plus rapide et plus léger")];
 /// Contexte réduit : assez pour une question et ses données, sans déborder de la carte graphique.
 const CONTEXT: u32 = 6144;
-const KEEP_ALIVE: &str = "5m";
+/// Une partie qui commence le décharge aussitôt : ce délai ne vaut que sur le bureau.
+const KEEP_ALIVE: &str = "15m";
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -74,9 +75,10 @@ impl Ollama {
         Ok(out)
     }
 
-    pub async fn chat(&self, model: &Model, messages: &[Value], tools: Option<&Value>) -> AppResult<Reply> {
+    /// `each` reçoit le texte écrit jusque-là, à chaque nouveau mot.
+    pub async fn chat(&self, model: &Model, messages: &[Value], tools: Option<&Value>, mut each: impl FnMut(&str)) -> AppResult<Reply> {
         let mut body = json!({
-            "model": model.name, "messages": messages, "stream": false, "keep_alive": KEEP_ALIVE,
+            "model": model.name, "messages": messages, "stream": true, "keep_alive": KEEP_ALIVE,
             "options": { "temperature": 0.5, "num_ctx": CONTEXT, "num_predict": 300 }
         });
         if let Some(t) = tools {
@@ -86,12 +88,25 @@ impl Ollama {
             // Réponse directe : la réflexion multiplierait l'attente pour ces questions simples.
             body["think"] = json!(false);
         }
-        let v = self.post("/api/chat", &body, 180).await?;
-        let message = v["message"].clone();
-        let calls = message["tool_calls"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let r = self.http.post(format!("{}/api/chat", self.url)).json(&body).timeout(Duration::from_secs(180)).send().await?;
+        if !r.status().is_success() {
+            return Err(Self::read(r).await.err().unwrap_or_else(|| AppError::msg("Ollama : réponse illisible")));
+        }
+        let (mut content, mut tool_calls) = (String::new(), vec![]);
+        lines(r, |v| {
+            if let Some(t) = v["message"]["content"].as_str().filter(|t| !t.is_empty()) {
+                content.push_str(t);
+                each(&content);
+            }
+            tool_calls.extend(v["message"]["tool_calls"].as_array().cloned().unwrap_or_default());
+        })
+        .await?;
+        let mut message = json!({ "role": "assistant", "content": content });
+        if !tool_calls.is_empty() {
+            message["tool_calls"] = json!(tool_calls);
+        }
+        let calls = tool_calls
+            .iter()
             .filter_map(|c| {
                 let f = &c["function"];
                 // Certains modèles renvoient les paramètres sous forme de texte.
@@ -103,7 +118,7 @@ impl Ollama {
                 Some(super::intent::Call { name: f["name"].as_str()?.to_string(), args })
             })
             .collect();
-        Ok(Reply { content: message["content"].as_str().unwrap_or("").to_string(), calls, message })
+        Ok(Reply { content, calls, message })
     }
 
     /// Réponse contrainte à un format JSON : l'IA recopie des morceaux de phrase, rien de plus.
@@ -120,9 +135,22 @@ impl Ollama {
         serde_json::from_str(v["message"]["content"].as_str().unwrap_or("")).map_err(|_| AppError::msg("Réponse illisible"))
     }
 
-    /// Charge le modèle à l'avance, pour une première réponse plus rapide.
+    /// Charge le modèle à l'avance.
     pub async fn warm(&self, model: &str) -> AppResult<()> {
         self.post("/api/generate", &json!({ "model": model, "keep_alive": KEEP_ALIVE, "options": { "num_ctx": CONTEXT } }), 120).await.map(|_| ())
+    }
+
+    /// Lui fait lire ses consignes à l'avance : il n'a plus que la question à lire ensuite.
+    pub async fn prime(&self, model: &Model, system: &str, tools: &Value) -> AppResult<()> {
+        let mut body = json!({
+            "model": model.name, "stream": false, "keep_alive": KEEP_ALIVE, "tools": tools,
+            "messages": [{ "role": "system", "content": system }, { "role": "user", "content": "Bonjour" }],
+            "options": { "num_ctx": CONTEXT, "num_predict": 1 }
+        });
+        if model.thinking {
+            body["think"] = json!(false);
+        }
+        self.post("/api/chat", &body, 120).await.map(|_| ())
     }
 
     /// Libère la mémoire de la carte graphique.
@@ -146,33 +174,42 @@ impl Ollama {
 
     /// Télécharge un modèle ; `progress` reçoit une valeur de 0 à 1.
     pub async fn pull(&self, model: &str, mut progress: impl FnMut(f64)) -> AppResult<()> {
-        let mut r = self.http.post(format!("{}/api/pull", self.url)).json(&json!({ "model": model })).send().await?;
-        let mut buf: Vec<u8> = vec![];
+        let r = self.http.post(format!("{}/api/pull", self.url)).json(&json!({ "model": model })).send().await?;
         let mut done = false;
-        let mut open = true;
-        while open {
-            match r.chunk().await? {
-                Some(chunk) => buf.extend_from_slice(&chunk),
-                None => {
-                    // Fin du flux : la dernière ligne peut arriver sans retour à la ligne.
-                    open = false;
-                    buf.push(b'\n');
-                }
+        lines(r, |v| {
+            done |= v["status"] == "success";
+            if let (Some(t), Some(c)) = (v["total"].as_f64().filter(|t| *t > 0.0), v["completed"].as_f64()) {
+                progress((c / t).min(1.0));
             }
-            while let Some(i) = buf.iter().position(|b| *b == b'\n') {
-                let line: Vec<u8> = buf.drain(..=i).collect();
-                let v: Value = serde_json::from_slice(&line).unwrap_or(Value::Null);
-                if let Some(e) = v["error"].as_str() {
-                    return Err(AppError::msg(format!("Ollama : {e}")));
-                }
-                done |= v["status"] == "success";
-                if let (Some(t), Some(c)) = (v["total"].as_f64().filter(|t| *t > 0.0), v["completed"].as_f64()) {
-                    progress((c / t).min(1.0));
-                }
-            }
-        }
+        })
+        .await?;
         if done { Ok(()) } else { Err(AppError::msg("Le téléchargement s'est interrompu. Relancez-le : il reprendra où il en était.")) }
     }
+}
+
+/// Réponse d'Ollama au fil de l'eau : un objet JSON par ligne.
+async fn lines(mut r: reqwest::Response, mut each: impl FnMut(Value)) -> AppResult<()> {
+    let mut buf: Vec<u8> = vec![];
+    let mut open = true;
+    while open {
+        match r.chunk().await? {
+            Some(chunk) => buf.extend_from_slice(&chunk),
+            None => {
+                // Fin du flux : la dernière ligne peut arriver sans retour à la ligne.
+                open = false;
+                buf.push(b'\n');
+            }
+        }
+        while let Some(i) = buf.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = buf.drain(..=i).collect();
+            let v: Value = serde_json::from_slice(&line).unwrap_or(Value::Null);
+            if let Some(e) = v["error"].as_str() {
+                return Err(AppError::msg(format!("Ollama : {e}")));
+            }
+            each(v);
+        }
+    }
+    Ok(())
 }
 
 /// Modèle à utiliser : celui choisi s'il est installé, sinon le meilleur disponible.

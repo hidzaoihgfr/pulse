@@ -161,19 +161,31 @@ pub fn brief(text: &str, max: usize) -> String {
     brief_to(text, max, 240)
 }
 
+/// Une seule ligne, sans toucher aux espaces insécables des montants.
+fn one_line(text: &str) -> Vec<char> {
+    text.split([' ', '\n', '\r', '\t']).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ").chars().collect()
+}
+
+/// Fin de phrase : un point suivi d'une majuscule, d'un guillemet ou d'un chiffre (« M. » exclu).
+fn ends(c: &[char], i: usize) -> bool {
+    matches!(c[i], '.' | '!' | '?' | '…')
+        && c.get(i + 1) == Some(&' ')
+        && c.get(i + 2).map(|n| n.is_uppercase() || n.is_ascii_digit() || *n == '«').unwrap_or(false)
+        && !(c[i] == '.' && i >= 1 && c[i - 1].is_uppercase())
+}
+
+/// Phrases terminées d'un texte en train de s'écrire.
+pub fn finished(text: &str) -> String {
+    let c = one_line(text);
+    let n = (0..c.len()).rev().find(|i| ends(&c, *i)).map(|i| i + 1).unwrap_or(0);
+    c[..n].iter().collect()
+}
+
 pub fn brief_to(text: &str, max: usize, chars: usize) -> String {
-    // Une seule ligne, sans toucher aux espaces insécables des montants.
-    let flat = text.split([' ', '\n', '\r', '\t']).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
-    let c: Vec<char> = flat.chars().collect();
+    let c = one_line(text);
     let (mut kept, mut count) = (0, 0);
     for i in 0..c.len() {
-        // Fin de phrase : un point suivi d'une majuscule, d'un guillemet ou d'un chiffre (« M. » exclu).
-        let end = i + 1 == c.len()
-            || (matches!(c[i], '.' | '!' | '?' | '…')
-                && c.get(i + 1) == Some(&' ')
-                && c.get(i + 2).map(|n| n.is_uppercase() || n.is_ascii_digit() || *n == '«').unwrap_or(false)
-                && !(c[i] == '.' && i >= 1 && c[i - 1].is_uppercase()));
-        if !end {
+        if i + 1 != c.len() && !ends(&c, i) {
             continue;
         }
         if count > 0 && i + 1 > chars {

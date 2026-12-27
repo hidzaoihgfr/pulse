@@ -5,7 +5,7 @@ use cpal::{FromSample, SampleFormat, SizedSample};
 use parking_lot::{Condvar, Mutex};
 use serde::Serialize;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -241,20 +241,30 @@ struct Queue {
 pub struct Player {
     queue: Arc<(Mutex<Queue>, Condvar)>,
     stopped: Arc<AtomicBool>,
+    /// Niveau voulu, en millièmes : baissé dès que quelqu'un semble vouloir parler.
+    level: Arc<AtomicU32>,
     rate: u32,
 }
 
-fn play<T>(device: &cpal::Device, config: &cpal::SupportedStreamConfig, queue: Arc<(Mutex<Queue>, Condvar)>) -> Result<cpal::Stream, cpal::Error>
+/// Niveau de la voix de Jarvis quand on lui parle par-dessus.
+const HUSHED: u32 = 220;
+
+fn play<T>(device: &cpal::Device, config: &cpal::SupportedStreamConfig, queue: Arc<(Mutex<Queue>, Condvar)>, level: Arc<AtomicU32>) -> Result<cpal::Stream, cpal::Error>
 where
     T: SizedSample + FromSample<f32>,
 {
     let channels = config.channels().max(1) as usize;
+    // D'un niveau à l'autre en un vingtième de seconde : ni clic, ni saut.
+    let slope = 20.0 / config.sample_rate().max(1) as f32;
+    let mut gain = 1.0f32;
     device.build_output_stream(
         config.config(),
         move |data: &mut [T], _: &_| {
+            let aim = level.load(Ordering::Relaxed) as f32 / 1000.0;
             let mut q = queue.0.lock();
             for frame in data.chunks_mut(channels) {
-                let v = T::from_sample_(q.samples.pop_front().unwrap_or(0.0));
+                gain += (aim - gain).clamp(-slope, slope);
+                let v = T::from_sample_(q.samples.pop_front().unwrap_or(0.0) * gain);
                 frame.fill(v);
             }
             if q.samples.is_empty() {
@@ -270,17 +280,18 @@ impl Player {
     pub fn new() -> AppResult<Self> {
         let queue = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
         let stopped = Arc::new(AtomicBool::new(false));
+        let level = Arc::new(AtomicU32::new(1000));
         let (ready, started) = channel::<AppResult<u32>>();
-        let (q, s) = (queue.clone(), stopped.clone());
+        let (q, s, l) = (queue.clone(), stopped.clone(), level.clone());
         std::thread::spawn(move || {
             let open = || -> AppResult<(cpal::Stream, u32)> {
                 let device = cpal::default_host().default_output_device().ok_or_else(|| AppError::msg("Aucune sortie audio trouvée."))?;
                 let fail = |e: cpal::Error| AppError::msg(format!("Sortie audio inaccessible : {e}"));
                 let config = device.default_output_config().map_err(fail)?;
                 let stream = match config.sample_format() {
-                    SampleFormat::F32 => play::<f32>(&device, &config, q.clone()),
-                    SampleFormat::I16 => play::<i16>(&device, &config, q.clone()),
-                    SampleFormat::I32 => play::<i32>(&device, &config, q.clone()),
+                    SampleFormat::F32 => play::<f32>(&device, &config, q.clone(), l),
+                    SampleFormat::I16 => play::<i16>(&device, &config, q.clone(), l),
+                    SampleFormat::I32 => play::<i32>(&device, &config, q.clone(), l),
                     f => return Err(AppError::msg(format!("Format de sortie non pris en charge : {f}"))),
                 }
                 .map_err(fail)?;
@@ -311,7 +322,7 @@ impl Player {
             q.1.notify_all();
         });
         let rate = started.recv().unwrap_or_else(|_| Err(AppError::msg("Sortie audio inaccessible")))?;
-        Ok(Player { queue, stopped, rate })
+        Ok(Player { queue, stopped, level, rate })
     }
 
     pub fn push(&self, sound: &Sound, volume: f32) {
@@ -324,6 +335,10 @@ impl Player {
             let s = stretch.feed(s);
             queue.0.lock().samples.extend(s.into_iter().map(|x| (x * volume).clamp(-1.0, 1.0)));
         }
+    }
+    /// Baisse la voix le temps de savoir si on lui coupe la parole, ou la remet.
+    pub fn soften(&self, on: bool) {
+        self.level.store(if on { HUSHED } else { 1000 }, Ordering::Relaxed);
     }
     /// Silence immédiat.
     pub fn stop(&self) {
