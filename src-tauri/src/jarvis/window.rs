@@ -82,6 +82,7 @@ fn show(app: &AppHandle, focus: bool) {
         }
         if focus {
             WANTED.store(true, Ordering::Relaxed);
+            HELD.store(true, Ordering::Relaxed);
             let _ = w.show();
             let _ = w.set_focus();
         } else {
@@ -162,15 +163,22 @@ pub fn rest(app: &AppHandle) {
     }
 }
 
-/// Dernier affichage sans la main : une fenêtre toute neuve signale alors qu'elle la perd, sans l'avoir eue.
-static REVEALED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+/// La barre a-t-elle eu la main ? Montrée sans la prendre, elle signale parfois qu'elle la perd, au premier clic ailleurs.
+static HELD: AtomicBool = AtomicBool::new(false);
+
+/// La barre vient de passer devant.
+pub fn on_focus(app: &AppHandle) {
+    if app.get_webview_window(LABEL).map(|w| is_active(&w)).unwrap_or(false) {
+        HELD.store(true, Ordering::Relaxed);
+    }
+}
 
 /// La barre doit-elle être à l'écran ? Une fenêtre toute neuve se recache en finissant de naître.
 static WANTED: AtomicBool = AtomicBool::new(false);
 
 /// Affiche la barre au premier plan, sans lui donner la main.
 fn reveal(w: &WebviewWindow) {
-    *REVEALED.lock() = Some(std::time::Instant::now());
+    HELD.store(false, Ordering::Relaxed);
     WANTED.store(true, Ordering::Relaxed);
     #[cfg(feature = "essai")]
     eprintln!("BARRE : montrée");
@@ -216,7 +224,8 @@ fn fit(w: &WebviewWindow, size: LogicalSize<f64>) {
 
 /// Clic ailleurs : on range la barre, sauf si le focus n'a fait que changer à l'intérieur.
 pub fn on_blur(app: &AppHandle) {
-    if REVEALED.lock().is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(2500)) {
+    // Un mot de Jarvis ou une réponse à la voix restent le temps d'être lus : c'est la barre qui les retire.
+    if !HELD.swap(false, Ordering::Relaxed) {
         return;
     }
     let app = app.clone();

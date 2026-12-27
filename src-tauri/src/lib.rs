@@ -220,6 +220,7 @@ pub fn run() {
         })
         .on_window_event(|window, event| match event {
             // La barre de Jarvis se cache dès qu'on clique ailleurs ; Alt+F4 la cache aussi.
+            WindowEvent::Focused(true) if window.label() == jarvis::window::LABEL => jarvis::window::on_focus(window.app_handle()),
             WindowEvent::Focused(false) if window.label() == jarvis::window::LABEL => jarvis::window::on_blur(window.app_handle()),
             WindowEvent::Moved(p) if window.label() == jarvis::window::LABEL => jarvis::window::on_moved(window.app_handle(), p.x, p.y),
             WindowEvent::CloseRequested { api, .. } if window.label() == jarvis::window::LABEL => {
