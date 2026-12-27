@@ -164,9 +164,21 @@ fn heat_notice(degrees: f64, game: Option<&str>) -> Notice {
 
 // ---------------- Boucle ----------------
 
-/// Peut-on parler maintenant ? Ni jeu, ni plein écran, ni conversation, et quelqu'un est là.
+/// Peut-on parler maintenant ? Quelqu'un est là, et ne fait rien d'autre à cet instant.
 fn is_free(app: &AppHandle) -> bool {
-    if games::is_playing(app) || games::active(app).is_some() || desktop::fullscreen_foreground().is_some() || window::is_open(app) || super::voice::in_conversation(app) {
+    // Jamais au milieu d'une phrase ou d'un geste : il attend une petite pause.
+    is_calm(app) && (0..40).any(|_| {
+        let still = desktop::idle() >= Duration::from_millis(1500);
+        if !still {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        still
+    }) && is_calm(app)
+}
+
+/// Ni jeu, ni plein écran, ni conversation, ni ordre en cours.
+fn is_calm(app: &AppHandle) -> bool {
+    if games::is_playing(app) || games::active(app).is_some() || desktop::fullscreen_foreground().is_some() || window::is_open(app) || super::voice::in_conversation(app) || super::is_working(app) {
         return false;
     }
     if desktop::idle() > Duration::from_secs(120) {

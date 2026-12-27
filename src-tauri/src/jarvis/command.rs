@@ -568,6 +568,15 @@ fn parse_one(q: &str, today: NaiveDate) -> Option<Request> {
     if let Some(start) = phone(&p) {
         return Some(Request::Call(start));
     }
+    // Ce qu'on dit au lieu d'un ordre.
+    re!(BRIGHT, r"^(?:ca (?:me )?(?:pique|brule)|ca (?:me )?fait mal aux|j ai mal aux) (?:les )?yeux\b");
+    re!(DEAF, r"^(?:je |j |on )(?:n )?entends? (?:plus |presque )?(?:rien|pas(?: bien| assez)?|mal)(?: du tout| la musique)?$|^(?:la musique|le son|la chanson) (?:n )?est pas assez forte?$");
+    re!(LOUD, r"^(?:la musique|le son|la chanson) est (?:beaucoup |bien |un peu )?trop forte?$");
+    for (r, order) in [(&*BRIGHT, "mets le thème sombre"), (&*DEAF, "monte le volume"), (&*LOUD, "baisse le volume")] {
+        if r.is_match(plain.trim()) {
+            return parse_one(order, today);
+        }
+    }
     if let Some(t) = memory::asked(q) {
         return Some(Request::Remember(t));
     }
@@ -949,6 +958,10 @@ const INTENTS: &[(&str, &str)] = &[
 /// Certaines IA écrivent le nom de l'action (« Volume monter. ») au lieu d'appeler la fonction : c'était bien un ordre.
 pub fn meant(text: &str, today: NaiveDate) -> Option<Request> {
     let t = norm(text);
+    // « Agir avec : volume_monter. Doucement… »
+    if let Some((_, phrase)) = INTENTS.iter().find(|(k, _)| k.contains('_') && t.contains(k)) {
+        return parse(phrase, today).pop();
+    }
     let said: Vec<&str> = t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     let root = |w: &str| w.chars().take(5).collect::<String>();
     let (_, phrase) = INTENTS.iter().find(|(k, _)| {
@@ -960,7 +973,7 @@ pub fn meant(text: &str, today: NaiveDate) -> Option<Request> {
 
 /// L'IA annonce-t-elle une action ? Écrire « Je monte le volume » ne monte rien : seule la fonction agit.
 pub fn boasts(text: &str) -> bool {
-    re!(DOES, r"\bje (?:vous |l |le |la |les |t )*(?:mets|monte|leve|baisse|coupe|lance|relance|ouvre|ferme|ajoute|supprime|efface|envoie|active|desactive|eteins|allume|regle|programme|reserve|commande|appelle|augmente|diminue|remets|rallume|enregistre)\b|\bj ai (?:mis|monte|leve|baisse|coupe|lance|relance|ouvert|ferme|ajoute|supprime|efface|envoye|active|desactive|eteint|allume|regle|programme|reserve|commande|augmente|diminue|remis|rallume|enregistre)\b|\bc est fait\b");
+    re!(DOES, r"\bje passe (?:en|au) (?:mode|theme)\b|\bje (?:vous |l |le |la |les |t )*(?:mets|monte|leve|baisse|coupe|lance|relance|ouvre|ferme|ajoute|supprime|efface|envoie|active|desactive|eteins|allume|regle|programme|reserve|commande|appelle|augmente|diminue|remets|rallume|enregistre)\b|\bj ai (?:mis|monte|leve|baisse|coupe|lance|relance|ouvert|ferme|ajoute|supprime|efface|envoye|active|desactive|eteint|allume|regle|programme|reserve|commande|augmente|diminue|remis|rallume|enregistre)\b|\bc est fait\b");
     let t: String = norm(text).chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
     DOES.is_match(&t.split_whitespace().collect::<Vec<_>>().join(" "))
 }

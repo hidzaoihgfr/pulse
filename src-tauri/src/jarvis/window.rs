@@ -31,7 +31,8 @@ fn is_active(w: &WebviewWindow) -> bool {
     w.is_focused().unwrap_or(false)
 }
 
-fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+/// `focused` : la barre naît pour qu'on y écrive. Sinon, elle ne prend pas le clavier, même un instant.
+fn create(app: &AppHandle, focused: bool) -> tauri::Result<WebviewWindow> {
     WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("jarvis.html".into()))
         .title("Jarvis")
         .inner_size(WIDTH, MIN_HEIGHT)
@@ -44,6 +45,7 @@ fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .always_on_top(true)
         .skip_taskbar(true)
         .visible(false)
+        .focused(focused)
         .build()
 }
 
@@ -72,7 +74,7 @@ fn show(app: &AppHandle, focus: bool) {
     tauri::async_runtime::spawn(async move {
         let w = match app.get_webview_window(LABEL) {
             Some(w) => w,
-            None => match create(&app) {
+            None => match create(&app, focus) {
                 Ok(w) => w,
                 Err(e) => return log::warn!("barre Jarvis : {e}"),
             },
@@ -99,7 +101,7 @@ pub fn notice(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         let w = match app.get_webview_window(LABEL) {
             Some(w) => w,
-            None => match create(&app) {
+            None => match create(&app, false) {
                 Ok(w) => w,
                 Err(e) => return log::warn!("barre Jarvis : {e}"),
             },

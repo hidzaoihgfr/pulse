@@ -278,6 +278,21 @@ pub fn recalls(q: &str) -> Option<String> {
     ONE.captures(&p).map(|c| c[1].trim().to_string())
 }
 
+/// « C'est quoi le prénom de mon frère ? », « comment s'appelle mon chien ? » : « frère », « chien ».
+pub fn names(q: &str) -> Option<String> {
+    let p = flat(q);
+    re!(WHOSE, r"^(?:jarvis )?(?:(?:c'est quoi|quel est|dis[- ]moi|rappelle[- ]moi|tu connais|tu sais) (?:deja )?(?:le |son )?(?:pre)?nom (?:de |du |d')(?:mon |ma |mes )?|comment (?:il |elle )?s'appelle(?:nt)? (?:deja )?(?:mon |ma |mes )|(?:mon|ma|mes) )([a-z' -]+?)(?: s'appelle(?:nt)? comment)?(?: deja)?[ ?.]*$");
+    let whose = WHOSE.captures(&p)?[1].to_string();
+    // « Mon frère » tout seul ne demande rien.
+    (p.contains("nom ") || p.contains("appel")).then_some(whose).filter(|w| w.split(' ').count() <= 3 && !w.contains("s'appel"))
+}
+
+/// « Mon frère s'appelle Tom » : « Tom ».
+pub fn name_of(whose: &str, list: &[Fact]) -> Option<String> {
+    re!(CALLED, r"(?i)^(?:mon|ma|mes) (.+?) s['’]appelle(?:nt)? (.+?)(?:[,.;(].*)?$");
+    list.iter().find_map(|f| CALLED.captures(&f.text).filter(|c| flat(&c[1]) == whose).map(|c| c[2].trim().to_string()))
+}
+
 /// « Oublie que j'aime le café », « oublie ce que tu sais de mon frère » : ce qu'il faut effacer.
 pub fn dropped(q: &str) -> Option<String> {
     re!(DROP, r"(?i)^\s*(?:ok\s+)?(?:jarvis\s*,?\s+)?(?:(?:tu peux|peux-tu)\s+)?oublie[rsz]?\s+(?:que\s+|qu['’]|(?:tout\s+)?ce que (?:tu sais|je t['’]ai dit|vous savez)\s*(?:sur|de|du|à propos de)?\s*)(.*)$");
@@ -361,6 +376,17 @@ mod tests {
         }
         for q in ["Note que j'ai rendez-vous demain à 15 h", "Retiens", "Ajoute une dépense de 25 €", "Note 25 euros au resto"] {
             assert_eq!(asked(q), None, "{q}");
+        }
+    }
+
+    #[test]
+    fn remembers_names() {
+        let list = [Fact { id: 1, kind: "vous".into(), text: "Mon frère s'appelle Tom, il a 12 ans".into(), source: "demande".into(), at: 0 }];
+        for q in ["C'est quoi le prénom de mon frère ?", "Comment s'appelle mon frère ?", "Mon frère s'appelle comment ?", "Quel est le nom de mon frère ?", "Jarvis, comment s'appelle mon frère déjà ?"] {
+            assert_eq!(names(&q.replace("Jarvis, ", "")).and_then(|w| name_of(&w, &list)).as_deref(), Some("Tom"), "{q}");
+        }
+        for q in ["Mon frère s'appelle Tom.", "Mon frère", "C'est quoi le nom de ce jeu qui sort demain sur PC ?", "Comment tu t'appelles ?", "Comment s'appelle ma sœur ?"] {
+            assert_eq!(names(q).and_then(|w| name_of(&w, &list)), None, "{q}");
         }
     }
 

@@ -237,6 +237,11 @@ pub fn is_for_him(app: &AppHandle, text: &str) -> bool {
     !intent::guess(text, None, &last, Local::now().date_naive()).is_empty()
 }
 
+/// Il répond ou agit, ou vient de le faire : un mot de lui-même se mélangerait à ce qui se passe.
+pub fn is_working(app: &AppHandle) -> bool {
+    voice::is_busy(app) || app.state::<JarvisState>().last_used.lock().is_some_and(|t| t.elapsed() < Duration::from_secs(15))
+}
+
 fn on_hide(app: &AppHandle) {
     // Barre fermée : le micro resté ouvert pour enchaîner se ferme aussi.
     voice::unfollow(app);
@@ -312,8 +317,7 @@ const WEEK: [&str; 7] = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "sam
 /// et l'IA locale n'a pas à les relire à chaque fois.
 fn moment(now: chrono::DateTime<Local>) -> String {
     let tone = match now.hour() {
-        5..=8 => " C'est tôt : ton doux.",
-        22..=23 | 0..=4 => " Il est tard : ton calme, phrases encore plus courtes.",
+        22..=23 | 0..=8 => " Réponds encore plus court que d'habitude, sans parler de l'heure.",
         _ => "",
     };
     format!(
@@ -345,7 +349,7 @@ Ta façon de parler, le plus important :\n\
 - Donne ce qui est demandé, rien de plus : pas de comparaison, de rappel ni de conseil que la question ne demande pas.\n\
 - N'écris jamais « selon les données », « enregistré », « s'élève à », « opérations », « n'hésitez pas », « en résumé », « bien sûr », « je suis là pour vous aider ». Ne répète pas la question.\n\
 - Si on te raconte quelque chose, réagis à ce qui est dit, avec chaleur, comme un ami ; ne parle ni de chiffres ni de données.\n\
-- Suis l'humeur : léger pour ce qui est léger, sobre pour un souci, doux quand la personne est fatiguée ou déçue. Un peu d'humour sec quand ça vient tout seul, jamais forcé.\n\
+- Suis l'humeur : léger pour ce qui est léger, sobre pour un souci. Reste simple : pas de comparaison imagée, pas de poésie, pas de mise en scène. Ne t'invente ni corps, ni gestes, ni journée.\n\
 - De vraies phrases, comme à voix haute : jamais une étiquette suivie de deux-points et d'une valeur.\n\
 - Pas d'emoji. Dis « vous », jamais « tu » ni « t'as ».\n\
 \n\
@@ -557,7 +561,7 @@ where
         } else {
             // Une phrase écrite, vérifiée et assez courte est dite sans attendre la suite.
             let mut said = String::new();
-            let sure = |t: &str| allowed.unknown(t).is_empty() && !too_familiar(t) && !command::boasts(t) && (!calls.is_empty() || !check::has_number(t));
+            let sure = |t: &str| allowed.unknown(t).is_empty() && !too_familiar(t) && !command::boasts(t) && !t.contains('_') && command::meant(t, Local::now().date_naive()).is_none() && (!calls.is_empty() || !check::has_number(t));
             let open = !calls.is_empty() || known.is_empty();
             let reply = ai
                 .chat(model, &messages, (round < 4).then_some(&functions), |raw| {
@@ -625,7 +629,9 @@ where
                     "Vérification automatique : ces nombres ne figurent pas dans les données : {}. Réécris ta réponse en n'utilisant que des nombres présents dans les données, recopiés tels quels, ou sans nombre.", bad.join(", ")) }));
                 continue;
             }
-            if let Some(c) = reply.calls.iter().find(|c| c.name == ACT).filter(|_| known.is_empty() && calls.is_empty() && !kept) {
+            // « Ma sœur ouvre un restaurant » n'est pas un rendez-vous à noter.
+            let told = memory::notice(question).is_some() && !command::wants_action(question);
+            if let Some(c) = reply.calls.iter().find(|c| c.name == ACT).filter(|_| known.is_empty() && calls.is_empty() && !kept && !told) {
                 match command::from_fields(&c.args, question, Local::now().date_naive()) {
                     Some(r) => return Err(Failure::Order(Some(r))),
                     None if c.args["action"] != "question" => return Err(Failure::Order(None)),
@@ -1051,6 +1057,9 @@ async fn act(app: &AppHandle, question: &str) -> AppResult<Option<Answer>> {
         }
         return Ok(Some(Answer { blocks: if b.lines.is_empty() { vec![] } else { vec![b] }, aloud, ..say(text) }));
     }
+    if let Some(name) = memory::names(question).and_then(|w| memory::name_of(&w, &memory::list(&db).unwrap_or_default())) {
+        return Ok(Some(say(format!("{name}."))));
+    }
     // Ce qu'il sait de la personne : raconté par Pulse, avec ses mots à elle.
     if let Some(about) = memory::recalls(question) {
         let mut list = if about.is_empty() { memory::list(&db)? } else { memory::find(&db, &about)? };
@@ -1154,6 +1163,7 @@ async fn carry_out(app: &AppHandle, asked: Vec<command::Request>) -> AppResult<A
 #[tauri::command]
 pub async fn jarvis_action_confirm(app: AppHandle, id: Option<String>) -> AppResult<Value> {
     let st = app.state::<JarvisState>();
+    let _busy = voice::busy(&app);
     // Retirées avant d'agir : une fiche ne peut servir qu'une fois.
     let p = std::mem::take(&mut *st.plans.lock());
     let chosen: Vec<actions::Plan> = p.plans.into_iter().filter(|x| id.as_ref().map(|i| *i == x.card.id).unwrap_or(!p.exclusive)).collect();
@@ -1671,7 +1681,7 @@ mod tests {
         let (r, _) = ask("ça pique les yeux ton écran", vec![order(json!({ "action": "theme_sombre" }))], vec![]).await;
         assert!(matches!(r, Err(Failure::Order(Some(command::Request::Setting { key: "theme", .. })))));
         // L'action écrite en toutes lettres, au lieu d'être appelée.
-        for (said, key) in [("Volume monte.", "volume"), ("theme_sombre", "theme")] {
+        for (said, key) in [("Volume monte.", "volume"), ("Agir avec : volume_monter. Doucement.", "volume"), ("theme_sombre", "theme")] {
             let (r, _) = ask("aide-moi un peu là", vec![says(said)], vec![]).await;
             let ok = match r {
                 Err(Failure::Order(Some(command::Request::Media(command::MediaAsk::Louder(_))))) => key == "volume",
@@ -1798,7 +1808,7 @@ mod tests {
         // Ce que Pulse ne sait pas dire seul : avis, humeur, sous-entendus, mémoire.
         let list = [
             "Tu trouves que je dépense trop en restaurants ?", "Ça pique les yeux ton écran.", "J'entends rien.",
-            "Ma sœur vient d'ouvrir un restaurant à Nantes.", "C'est quoi le prénom de mon frère ?", "Une idée pour ce week-end ?", "Tu fais quoi de beau ?", "Tu penses quoi de mes budgets ?", "J'ai un examen demain, je stresse.", "Tu préfères les chats ou les chiens ?",
+            "Ma sœur vient d'ouvrir un restaurant à Nantes.", "C'est quoi le prénom de mon frère ?", "Une idée pour ce week-end ?", "Tu fais quoi de beau ?", "Tu penses quoi de mes budgets ?", "J'ai un examen demain, je stresse.", "Tu préfères les chats ou les chiens ?", "Il fait trop sombre ton truc.", "Je sais pas quoi manger ce soir.", "Mon pote m'a encore planté.",
         ];
         const ABOUT: &str = "\n- « Mon frère s'appelle Tom »\n- « J'adore le rap français »\n- « On lance une société d'e-commerce à deux »";
         // La première fois, l'IA lit ses consignes ; ensuite, elle s'en souvient.

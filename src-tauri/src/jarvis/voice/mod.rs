@@ -1137,6 +1137,10 @@ async fn say(app: &AppHandle, text: &str, c: &Config, open: bool) -> AppResult<(
     u.end().await
 }
 
+pub fn is_busy(app: &AppHandle) -> bool {
+    app.state::<VoiceState>().busy.load(Ordering::Relaxed) > 0
+}
+
 /// Réponse en préparation : tant qu'elle existe, la conversation reste ouverte.
 pub struct Busy(AppHandle);
 pub fn busy(app: &AppHandle) -> Busy {
