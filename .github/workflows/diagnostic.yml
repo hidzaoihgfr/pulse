@@ -85,7 +85,7 @@ jobs:
           powershell -NoProfile -File .github\essai\jeu.ps1
           node .github/essai/ordres.mjs $env:EXE
           $code = $LASTEXITCODE
-          echo "--- sortie d'erreur"; Get-Content err2.txt -Tail 40
+          echo "--- sortie d'erreur"; Get-Content err2.txt -Tail 80
           echo "--- Discord"; Get-Content discord.txt -Encoding utf8 -ErrorAction SilentlyContinue
           exit $code
       - name: Piloter l'application

@@ -172,7 +172,9 @@ pub fn write(app: &AppHandle, r: &Running, text: &str) -> AppResult<()> {
 }
 
 #[cfg(windows)]
-pub use ui::{copy, focused, keys, read_items, write as type_in, Key};
+pub use ui::{copy, focused, keys, read_items, take_keyboard, write as type_in, Key};
+#[cfg(all(windows, feature = "essai"))]
+pub use ui::whose_keyboard;
 
 #[cfg(windows)]
 mod ui {
@@ -288,6 +290,23 @@ mod ui {
             let mine = pids.contains(&(e.CurrentProcessId().ok()? as u32));
             (mine && [UIA_EditControlTypeId, UIA_DocumentControlTypeId, UIA_ComboBoxControlTypeId].contains(&kind) && is_writable(&e)).then(|| e.CurrentName().map(|n| n.to_string()).unwrap_or_default())
         }
+    }
+
+    /// Donne le clavier à cette fenêtre, dans son champ de texte.
+    pub fn take_keyboard(hwnd: isize) -> bool {
+        let Ok(a) = automation() else { return false };
+        let pid: HashSet<u32> = desktop::list_windows().into_iter().filter(|w| w.hwnd == hwnd).map(|w| w.pid).collect();
+        desktop::is_foreground(hwnd) && unsafe { focus_field(&a, hwnd, &pid) }.is_some()
+    }
+
+    /// Essais : qui a le clavier.
+    #[cfg(feature = "essai")]
+    pub fn whose_keyboard() -> String {
+        let look = || unsafe {
+            let e = automation().ok()?.GetFocusedElement().ok()?;
+            Some(format!("« {} » ({}, programme {})", e.CurrentName().ok()?, e.CurrentControlType().ok()?.0, e.CurrentProcessId().ok()?))
+        };
+        look().unwrap_or_else(|| "personne".into())
     }
 
     /// Une page web est aussi un « document », mais on n'y écrit pas : les lettres y seraient des raccourcis.

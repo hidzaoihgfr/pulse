@@ -171,14 +171,14 @@ await step("Discord : écrire sans envoyer", async () => {
   await wait(800);
   const a = await ask("écris à Tom sur Discord : j'arrive dans 5 minutes");
   await wait(600);
-  const log = readFileSync("discord.txt", "utf8");
+  const log = existsSync("discord.txt") ? readFileSync("discord.txt", "utf8") : "rien : " + a.text;
   look("Pulse", true);
   return need(closed.text.includes("pas ouvert") && log.includes("ouvert Tom\n") && log.trim().endsWith("Envoyer un message à @Tom = j'arrive dans 5 minutes") && !log.includes("ENTREE") && !log.includes("#général ="), [closed.text, a.text, log.trim().split("\n").slice(-1)]);
 });
 await step("Discord : une personne inconnue, rien n'est écrit ailleurs", async () => {
   const a = await ask("écris à Gertrude sur Discord : secret");
   await wait(400);
-  const log = readFileSync("discord.txt", "utf8");
+  const log = existsSync("discord.txt") ? readFileSync("discord.txt", "utf8") : "rien : " + a.text;
   return need(a.text.includes("Gertrude") && !log.includes("secret"), a.text);
 });
 

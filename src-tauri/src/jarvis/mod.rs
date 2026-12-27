@@ -430,6 +430,8 @@ fn clean(text: &str) -> String {
     }
     let t = t.rsplit("</think>").next().unwrap_or("").replace("**", "").replace('`', "");
     let t: String = t.chars().filter(|c| !is_emoji(*c)).collect();
+    // Liste écrite dans la phrase.
+    let t = t.replace(", - ", ", ").replace(": - ", ": ");
     formal(t.lines().map(|l| l.trim_start_matches('#').trim()).collect::<Vec<_>>().join("\n").trim())
 }
 
@@ -466,7 +468,7 @@ fn formal(text: &str) -> String {
         return text.to_string();
     }
     // « Fais gaffe à… » : un ordre donné en tutoyant, en début de phrase.
-    static ORDERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|[.!?…,:] |\bet )([Ff]ais|[Vv]a|[Dd]is|[Pp]rends|[Mm]ets|[Vv]iens|[Tt]iens|[Rr]este|[Pp]rofite|[Ee]ssaie|[Rr]egarde|[Ee]vite|[Éé]vite|[Pp]ense|[Gg]arde|[Rr]epose)(-toi)?\b").expect("motif valide"));
+    static ORDERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|[.!?…,:] |\bet )([Ff]ais|[Vv]a|[Dd]is|[Pp]rends|[Mm]ets|[Vv]iens|[Tt]iens|[Pp]rofite|[Ee]ssaie|[Rr]egarde|[Ee]vite|[Éé]vite|[Pp]ense|[Gg]arde|[Rr]epose)(-toi)?\b").expect("motif valide"));
     let mut t = ORDERS
         .replace_all(text, |c: &regex::Captures| {
             let low = c[2].to_lowercase();
@@ -561,7 +563,7 @@ where
         } else {
             // Une phrase écrite, vérifiée et assez courte est dite sans attendre la suite.
             let mut said = String::new();
-            let sure = |t: &str| allowed.unknown(t).is_empty() && !too_familiar(t) && !command::boasts(t) && !t.contains('_') && command::meant(t, Local::now().date_naive()).is_none() && (!calls.is_empty() || !check::has_number(t));
+            let sure = |t: &str| allowed.unknown(t).is_empty() && !too_familiar(t) && !command::boasts(t) && !t.contains('_') && !(command::forecasts(t) && !calls.iter().any(|c: &Call| outside::is(&c.name))) && command::meant(t, Local::now().date_naive()).is_none() && (!calls.is_empty() || !check::has_number(t));
             let open = !calls.is_empty() || known.is_empty();
             let reply = ai
                 .chat(model, &messages, (round < 4).then_some(&functions), |raw| {
@@ -589,6 +591,12 @@ where
                 if calls.is_empty() && !known.is_empty() {
                     // Question sur les données, mais rien de consulté : on le fait pour elle.
                     pending = known.to_vec();
+                    continue;
+                }
+                if command::forecasts(&text) && !command::forecasts(question) && !calls.iter().any(|c: &Call| outside::is(&c.name)) && !boasted {
+                    boasted = true;
+                    messages.push(json!({ "role": "assistant", "content": text }));
+                    messages.push(json!({ "role": "user", "content": "Vérification automatique : tu parles du temps qu'il fait sans l'avoir consulté. Réponds à ma dernière question sans parler de météo." }));
                     continue;
                 }
                 if command::boasts(&text) {
@@ -699,6 +707,11 @@ fn too_familiar(text: &str) -> bool {
     let text = text.to_lowercase().replace('’', "'");
     // « T'as », « t'attend », mais pas « y a-t-il ».
     if text.starts_with("t'") || text.contains(" t'") {
+        return true;
+    }
+    // « Fais gaffe à… » tutoie sans le dire.
+    static ORDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[.!?…] )(?:fais|prends|mets|viens)\b").expect("motif valide"));
+    if ORDER.is_match(&text) {
         return true;
     }
     let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
@@ -1035,6 +1048,7 @@ async fn act(app: &AppHandle, question: &str) -> AppResult<Option<Answer>> {
             command::Talk::Tired => phrases::pick(phrases::TIRED).into(),
             command::Talk::Happy => phrases::pick(phrases::HAPPY).into(),
             command::Talk::Sad => phrases::pick(phrases::SAD).into(),
+            command::Talk::Stressed => phrases::pick(phrases::STRESSED).into(),
             command::Talk::Bored => phrases::pick(phrases::BORED).into(),
         };
         let mut a = Answer { chat: true, hang_up: t == command::Talk::Bye && voice::in_call(app), ..say(text) };
@@ -1696,6 +1710,8 @@ mod tests {
         assert!(matches!(r, Err(Failure::Order(Some(command::Request::Media(command::MediaAsk::Louder(_)))))));
         let (r, _) = ask("aide-moi un peu là", vec![says("Je mets un thème sombre."), says("C'est fait, j'ai mis le thème sombre.")], vec![]).await;
         assert!(matches!(r, Err(Failure::Order(None))));
+        let (r, _) = ask("une idée pour samedi", vec![says("Il fera beau, allez au parc."), says("Un musée, puis un bon film.")], vec![]).await;
+        assert_eq!(r.unwrap_or_else(|_| panic!()).text, "Un musée, puis un bon film.");
         let (r, _) = ask("commande une pizza", vec![order(json!({ "action": "impossible" }))], vec![]).await;
         assert!(matches!(r, Err(Failure::Order(None))));
         // Pas un ordre, finalement : il répond.
@@ -1784,6 +1800,8 @@ mod tests {
             ("T'as rien demain, et tu peux dormir.", "Vous n'avez rien demain, et vous pouvez dormir."),
             ("Tu dépenses surtout pour ta voiture et tes jeux.", "Vous dépensez surtout pour votre voiture et vos jeux."),
             ("De rien, Léa. 😊", "De rien, Léa."),
+            ("Le reste va bien. Fais gaffe au logement.", "Le reste va bien. Faites gaffe au logement."),
+            ("Reste 45,50 € sur le budget.", "Reste 45,50 € sur le budget."),
             ("Tom, c'est le prénom de ton frère.", "Tom, c'est le prénom de votre frère."),
             ("Ton budget a débordé. Fais attention au logement.", "Votre budget a débordé. Faites attention au logement."),
             ("Tu te reposes ce soir, et repose-toi bien.", "Vous vous reposez ce soir, et reposez-vous bien."),
@@ -1808,7 +1826,7 @@ mod tests {
         // Ce que Pulse ne sait pas dire seul : avis, humeur, sous-entendus, mémoire.
         let list = [
             "Tu trouves que je dépense trop en restaurants ?", "Ça pique les yeux ton écran.", "J'entends rien.",
-            "Ma sœur vient d'ouvrir un restaurant à Nantes.", "C'est quoi le prénom de mon frère ?", "Une idée pour ce week-end ?", "Tu fais quoi de beau ?", "Tu penses quoi de mes budgets ?", "J'ai un examen demain, je stresse.", "Tu préfères les chats ou les chiens ?", "Il fait trop sombre ton truc.", "Je sais pas quoi manger ce soir.", "Mon pote m'a encore planté.",
+            "Ma sœur vient d'ouvrir un restaurant à Nantes.", "C'est quoi le prénom de mon frère ?", "Une idée pour ce week-end ?", "Tu fais quoi de beau ?", "Tu penses quoi de mes budgets ?", "Tu préfères les chats ou les chiens ?", "Il fait trop sombre ton truc.", "Je sais pas quoi manger ce soir.", "Je viens de finir ma série, elle était dingue.", "On a mangé une raclette chez mes parents.",
         ];
         const ABOUT: &str = "\n- « Mon frère s'appelle Tom »\n- « J'adore le rap français »\n- « On lance une société d'e-commerce à deux »";
         // La première fois, l'IA lit ses consignes ; ensuite, elle s'en souvient.

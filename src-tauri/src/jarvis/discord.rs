@@ -326,14 +326,26 @@ fn conversation(app: &AppHandle, to: &str) -> AppResult<Option<crate::pc::Runnin
     };
     pc::act(app, &d, pc::Move::Front)?;
     wait(500);
+    #[cfg(feature = "essai")]
+    eprintln!("DISCORD : {} fenêtre(s), devant {}, clavier {}", d.windows.len(), desktop::is_foreground(d.windows[0]), pc::whose_keyboard());
     if !desktop::is_foreground(d.windows[0]) {
         return Ok(None);
     }
-    pc::keys(pc::Key::Control('k'));
     let switcher = |n: &str| ["selecteur", "switcher", "aller ?", "would you like", "rechercher"].iter().any(|k| norm(n).contains(k)) && !norm(n).contains("message");
-    let opened = (0..10).any(|_| {
-        wait(200);
-        pc::focused(&d.pids).is_some_and(|n| switcher(&n))
+    // Une fenêtre qui vient de passer devant n'a pas toujours encore le clavier : on le lui donne, puis on recommence.
+    let opened = (0..2).any(|n| {
+        if n > 0 {
+            pc::keys(pc::Key::Escape);
+            wait(150);
+            pc::take_keyboard(d.windows[0]);
+        }
+        pc::keys(pc::Key::Control('k'));
+        (0..6).any(|_| {
+            wait(200);
+            #[cfg(feature = "essai")]
+            eprintln!("DISCORD : essai {n}, devant {}, clavier {}", desktop::is_foreground(d.windows[0]), pc::whose_keyboard());
+            pc::focused(&d.pids).is_some_and(|n| switcher(&n))
+        })
     });
     if !opened {
         pc::keys(pc::Key::Escape);

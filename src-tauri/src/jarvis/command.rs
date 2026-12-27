@@ -218,6 +218,7 @@ pub enum Talk {
     Tired,
     Happy,
     Sad,
+    Stressed,
     Bored,
 }
 
@@ -238,7 +239,8 @@ pub fn small_talk(q: &str) -> Option<Talk> {
     re!(SKILLS, r"^(?:(?:explique|dis|montre)[- ]moi )?(?:(?:qu est-ce|ce) que (?:tu sais|tu peux|vous savez|vous pouvez) (?:faire|m apporter)|tu (?:sais|peux) faire quoi|a quoi tu sers|tu sers a quoi|que sais-tu faire)(?: (?:exactement|en fait|pour moi))*$|^(?:de l )?aide$");
     re!(TIRED, r"^(?:(?:pff|bon|la|ce soir|ce matin|aujourd hui) )*je suis (?:trop |vraiment |tellement |un peu |super |completement )*(?:creve|crevee|fatigue|fatiguee|epuise|epuisee|ko|mort|morte|claque|claquee|lessive|lessivee|naze|vanne|vannee)(?: (?:ce soir|ce matin|aujourd hui|la|de fatigue))*$");
     re!(HAPPY, r"^(?:(?:ca y est|yes|ouais|enfin|au fait) )*(?:j ai (?:eu mon (?:permis|bac|diplome|brevet|bts|code)|reussi(?: (?:mon|ma|mes|l|le|la) .+)?|gagne(?: (?:la|ma|une|le) (?:partie|game|match|finale))?|trouve (?:un|du) (?:travail|boulot|taf|stage)|ete pris(?:e)?)|on a gagne(?: .{0,20})?|je suis (?:trop |tellement |super )*(?:content|contente|heureux|heureuse|fier|fiere)(?: .{0,30})?)$");
-    re!(SAD, r"^(?:(?:pff|bon) )*(?:je suis (?:trop |vraiment |un peu |tellement )*(?:triste|deprime|deprimee|decu|decue|degoute|degoutee|au bout du rouleau|a bout)(?: .{0,20})?|ca (?:ne )?va pas(?: (?:fort|bien|du tout|trop|aujourd hui))*|(?:quelle |sale |mauvaise |grosse )+journee(?: de merde| pourrie)?|j ai (?:tout |encore )?perdu(?: (?:la|ma) (?:partie|game))?)$");
+    re!(SAD, r"^(?:(?:pff|bon) )*(?:je suis (?:trop |vraiment |un peu |tellement )*(?:triste|deprime|deprimee|decu|decue|degoute|degoutee|au bout du rouleau|a bout)(?: .{0,20})?|ca (?:ne )?va pas(?: (?:fort|bien|du tout|trop|aujourd hui))*|(?:quelle |sale |mauvaise |grosse )+journee(?: de merde| pourrie)?|(?:mon|ma|mes) (?:pote|copain|copine|ami|amie|potes|amis) (?:m a|m ont|a|ont) (?:encore |tous )*(?:plante|lache|laisse tomber|pose un lapin|annule)(?:s)?|j ai (?:tout |encore )?perdu(?: (?:la|ma) (?:partie|game))?)$");
+    re!(STRESSED, r"^(?:.{0,60} )?(?:je (?:suis (?:trop |tellement |super |un peu )*(?:stresse|stressee|angoisse|angoissee|anxieux|anxieuse)|stresse|flippe|panique|balise|angoisse)|j ai (?:trop |tellement )?(?:peur de rater|le trac|la boule au ventre))(?: (?:trop|un peu|a mort|de ouf|grave|enormement))*$");
     re!(BORED, r"^je (?:m ennuie|me fais chier|sais pas quoi faire|ne sais pas quoi faire)(?: .{0,16})?$");
     let p = flat(q);
     // « Jarvis » seul : il est appelé. Une phrase vide ne l'est pas.
@@ -246,7 +248,7 @@ pub fn small_talk(q: &str) -> Option<Talk> {
         return None;
     }
     let t = bare(&p, &[]);
-    [(&*JOKE, Talk::Joke), (&*SKILLS, Talk::Skills), (&*TIRED, Talk::Tired), (&*HAPPY, Talk::Happy), (&*SAD, Talk::Sad), (&*BORED, Talk::Bored), (&*THANKS, Talk::Thanks), (&*BYE, Talk::Bye), (&*HELLO, Talk::Hello), (&*HOW, Talk::HowAreYou), (&*THERE, Talk::There), (&*REPEAT, Talk::Repeat)].into_iter().find(|(r, _)| r.is_match(&t)).map(|(_, t)| t).filter(|k| *k != Talk::There || !t.is_empty() || is(&p, &["jarvis"]))
+    [(&*JOKE, Talk::Joke), (&*SKILLS, Talk::Skills), (&*TIRED, Talk::Tired), (&*HAPPY, Talk::Happy), (&*SAD, Talk::Sad), (&*STRESSED, Talk::Stressed), (&*BORED, Talk::Bored), (&*THANKS, Talk::Thanks), (&*BYE, Talk::Bye), (&*HELLO, Talk::Hello), (&*HOW, Talk::HowAreYou), (&*THERE, Talk::There), (&*REPEAT, Talk::Repeat)].into_iter().find(|(r, _)| r.is_match(&t)).map(|(_, t)| t).filter(|k| *k != Talk::There || !t.is_empty() || is(&p, &["jarvis"]))
 }
 
 /// Commencer un appel (« on s'appelle ? »), ou raccrocher.
@@ -971,9 +973,15 @@ pub fn meant(text: &str, today: NaiveDate) -> Option<Request> {
     parse(phrase, today).pop()
 }
 
+/// L'IA parle-t-elle du temps qu'il fait ? Sans avoir consulté la météo, elle l'invente.
+pub fn forecasts(text: &str) -> bool {
+    re!(SKY, r"\b(?:il (?:pleut|pleuvra|neige|neigera|fait (?:beau|doux|chaud|froid|gris|frais)|fera (?:beau|doux|chaud|froid|gris|frais|\d+))|pluie|averses?|soleil|ensoleille|nuageux|couvert|humide|temps est|temps sera|meteo)\b");
+    SKY.is_match(&norm(text))
+}
+
 /// L'IA annonce-t-elle une action ? Écrire « Je monte le volume » ne monte rien : seule la fonction agit.
 pub fn boasts(text: &str) -> bool {
-    re!(DOES, r"\bje passe (?:en|au) (?:mode|theme)\b|\bje (?:vous |l |le |la |les |t )*(?:mets|monte|leve|baisse|coupe|lance|relance|ouvre|ferme|ajoute|supprime|efface|envoie|active|desactive|eteins|allume|regle|programme|reserve|commande|appelle|augmente|diminue|remets|rallume|enregistre)\b|\bj ai (?:mis|monte|leve|baisse|coupe|lance|relance|ouvert|ferme|ajoute|supprime|efface|envoye|active|desactive|eteint|allume|regle|programme|reserve|commande|augmente|diminue|remis|rallume|enregistre)\b|\bc est fait\b");
+    re!(DOES, r"\bje passe (?:en|au) (?:mode|theme)\b|\bje (?:vous |l |le |la |les |t )*(?:mets|monte|leve|baisse|coupe|lance|relance|ouvre|ferme|ajoute|supprime|efface|envoie|active|desactive|eteins|allume|regle|programme|reserve|commande|appelle|augmente|diminue|remets|rallume|enregistre)\b|\bj ai (?:mis|monte|leve|baisse|coupe|lance|relance|ouvert|ferme|ajoute|supprime|efface|envoye|active|desactive|eteint|allume|regle|programme|reserve|commande|augmente|diminue|remis|rallume|enregistre)\b|\bc est fait\b|^(?:le |la |les )?(?:theme|volume|musique|son|notifications?|mode)\b.{0,20}\b(?:coupe|active|desactive|mis|monte|baisse|change|regle|lance|arrete|passe)(?:e|s|es)?\b");
     let t: String = norm(text).chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
     DOES.is_match(&t.split_whitespace().collect::<Vec<_>>().join(" "))
 }
@@ -1262,6 +1270,8 @@ mod tests {
             ("On a gagné !", Talk::Happy),
             ("Ça va pas trop aujourd'hui.", Talk::Sad),
             ("Je m'ennuie.", Talk::Bored),
+            ("J'ai un examen demain, je stresse.", Talk::Stressed),
+            ("Mon pote m'a encore planté.", Talk::Sad),
             ("Merci beaucoup Jarvis.", Talk::Thanks),
             ("C'est bon, merci !", Talk::Thanks),
             ("Bonjour Jarvis", Talk::Hello),

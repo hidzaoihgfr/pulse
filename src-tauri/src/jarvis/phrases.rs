@@ -22,6 +22,7 @@ pub const LISTENING: &str = "Je vous écoute.";
 pub const TIRED: List = &["Alors on lève le pied. Je m'occupe du reste.", "Une bonne nuit, et on n'en parle plus.", "Allez-y doucement, rien ne presse."];
 pub const HAPPY: List = &["Bravo, c'est mérité !", "Ça, ça se fête. Félicitations !", "Magnifique. Je suis content pour vous."];
 pub const SAD: List = &["Mauvaise journée, alors. Je reste dans le coin.", "Je suis désolé. Dites-moi si je peux aider.", "Ça arrive aux meilleurs. Demain sera plus léger."];
+pub const STRESSED: List = &["Respirez un grand coup. Vous en savez plus que vous ne croyez.", "C'est normal, et ça passe dès que ça commence.", "Une chose à la fois. Ça va aller."];
 pub const BORED: List = &["Un jeu, un film, ou une blague ?", "On peut arranger ça : musique, jeu, ou une blague ?"];
 pub const SKILLS: List = &[
     "Vos chiffres, votre agenda, la météo, l'actualité. Je pilote aussi la musique, vos applications et Discord. Dites « mode jeu », pour voir.",
@@ -78,7 +79,7 @@ pub fn bye(now: impl Timelike) -> &'static str {
 
 /// Formule toute faite, sans rien de personnel : elle peut être gardée sur le PC.
 pub fn is_stock(text: &str) -> bool {
-    const ALL: &[List] = &[WAIT, NOTED, DONE, THANKS, THERE, FINE, REFUSED, LOST, UNSURE, CANCELLED, MORNING, DAY, EVENING, NIGHT, SEE_YOU, GOOD_EVENING, GOOD_NIGHT, TIRED, HAPPY, SAD, BORED, SKILLS, JOKES, &[LISTENING]];
+    const ALL: &[List] = &[WAIT, NOTED, DONE, THANKS, THERE, FINE, REFUSED, LOST, UNSURE, CANCELLED, MORNING, DAY, EVENING, NIGHT, SEE_YOU, GOOD_EVENING, GOOD_NIGHT, TIRED, HAPPY, SAD, STRESSED, BORED, SKILLS, JOKES, &[LISTENING]];
     ALL.iter().any(|l| l.contains(&text))
 }
 
