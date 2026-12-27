@@ -549,7 +549,7 @@ fn saying(st: &VoiceState, at: Instant) -> Option<String> {
 }
 
 /// Hors appel, temps laissé après une réponse pour enchaîner.
-const FOLLOW: Duration = Duration::from_secs(6);
+const FOLLOW: Duration = Duration::from_secs(7);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -723,6 +723,7 @@ fn converse(app: &AppHandle, kind: Kind) -> AppResult<()> {
                     st.talking.store(false, Ordering::Relaxed);
                     st.quiet.store(false, Ordering::Relaxed);
                     let text = fix(app, &q).unwrap_or(q);
+                    mark(app, "compris");
                     *st.question.lock() = Some(Heard { text, follows });
                     emit(app, "heard", Value::Null);
                 }
@@ -907,6 +908,15 @@ fn fix(app: &AppHandle, raw: &str) -> AppResult<String> {
 fn hush(app: &AppHandle) -> bool {
     app.state::<VoiceState>().speech.fetch_add(1, Ordering::Relaxed);
     silence(app)
+}
+
+/// Essais : temps passé depuis le dernier mot de la question.
+#[cfg_attr(not(feature = "essai"), allow(unused_variables))]
+pub fn mark(app: &AppHandle, what: &str) {
+    #[cfg(feature = "essai")]
+    if let Some(t) = *app.state::<VoiceState>().asked.lock() {
+        eprintln!("DELAI : {what} {} ms après le dernier mot", t.elapsed().as_millis());
+    }
 }
 
 /// Se tait, rend Échap et la musique.
@@ -1172,6 +1182,7 @@ async fn perform(app: &AppHandle, id: u64, mut from: UnboundedReceiver<String>, 
             }
             let sent = if expressive { director.part(&part) } else { part.clone() };
             let to = tx.clone();
+            mark(app, "phrase prête");
             let r = fetch(app, &sent, &before, c, |s, rate| {
                 let _ = to.send((s.to_vec(), rate));
             });
@@ -1227,6 +1238,8 @@ fn play(app: &AppHandle, id: u64, script: Arc<Mutex<String>>, volume: f32, open:
     let current = || st.speech.load(Ordering::Relaxed) == id;
     let mut ready: Vec<f32> = vec![];
     let mut rate = eleven::RATE;
+    // Le haut-parleur s'ouvre pendant que la voix se prépare.
+    let opening = std::thread::spawn(Player::new);
     for (s, r) in voice.iter() {
         ready.extend(s);
         rate = r;
@@ -1239,10 +1252,14 @@ fn play(app: &AppHandle, id: u64, script: Arc<Mutex<String>>, volume: f32, open:
     while st.talking.load(Ordering::Relaxed) && current() && Instant::now() < limit {
         std::thread::sleep(Duration::from_millis(40));
     }
+    let p = opening.join().unwrap_or_else(|_| Err(AppError::msg("Le haut-parleur n'a pas pu s'ouvrir.")));
     if ready.is_empty() || !current() {
+        if let Ok(p) = p {
+            p.stop();
+        }
         return Ok(());
     }
-    let p = Player::new()?;
+    let p = p?;
     {
         // Interrompu juste avant : personne d'autre ne l'arrêterait. Ensuite, `silence` trouvera ce lecteur.
         let mut player = st.player.lock();
@@ -1259,10 +1276,9 @@ fn play(app: &AppHandle, id: u64, script: Arc<Mutex<String>>, volume: f32, open:
     duck(app, true);
     window::grab_escape(app);
     emit(app, "speaking", Value::Null);
+    mark(app, "premier son");
     #[cfg(feature = "essai")]
-    if let Some(t) = st.asked.lock().take() {
-        eprintln!("DELAI : premier son {} ms après le dernier mot", t.elapsed().as_millis());
-    }
+    st.asked.lock().take();
     // Le micro s'ouvre avec sa voix : on peut le couper en parlant, puis enchaîner.
     if open && !in_call(app) && installed(app) && !st.follow.swap(true, Ordering::Relaxed) {
         ring(app);

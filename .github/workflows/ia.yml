@@ -1,0 +1,49 @@
+name: IA locale
+
+# Fait répondre la vraie IA locale (celle de l'utilisateur) aux questions types, sur un Windows sans carte graphique : lent,
+# donc seulement quand l'envoi le demande avec « [ia] ».
+on:
+  push:
+    branches: ["claude/**"]
+permissions:
+  contents: read
+concurrency:
+  group: ia-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ia:
+    if: contains(github.event.head_commit.message, '[ia]')
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - name: Retélécharger la bibliothèque de voix
+        shell: bash
+        working-directory: src-tauri
+        run: |
+          rm -rf target/sherpa-onnx-prebuilt
+          cargo clean -p sherpa-onnx-sys
+          mkdir -p ../dist && echo "<html></html>" > ../dist/index.html
+      - uses: actions/cache@v4
+        with:
+          path: ia
+          key: ia-qwen3-8b
+      - name: Ollama et son modèle
+        shell: pwsh
+        run: |
+          curl.exe -sfL https://github.com/ollama/ollama/releases/latest/download/ollama-windows-amd64.zip -o ollama.zip
+          Expand-Archive ollama.zip ollama
+          $env:OLLAMA_MODELS = "$PWD\ia"
+          Start-Process ollama\ollama.exe serve -NoNewWindow -RedirectStandardError ollama.txt
+          Start-Sleep 4
+          ollama\ollama.exe pull qwen3:8b 2>&1 | Select-Object -Last 1
+      - name: Conversation
+        shell: pwsh
+        working-directory: src-tauri
+        env:
+          PULSE_TEST_OLLAMA: qwen3:8b
+        run: cargo test --locked --lib speaks_naturally -- --nocapture

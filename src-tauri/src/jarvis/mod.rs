@@ -55,6 +55,8 @@ const FORGET_AFTER: Duration = Duration::from_secs(10 * 60);
 const REMEMBERED_TURNS: usize = 4;
 /// Liste des modèles d'IA : une minute de confiance.
 const MODELS_FOR: Duration = Duration::from_secs(60);
+/// Ollama fermé : nouvel essai après ce délai.
+const CLOSED_FOR: Duration = Duration::from_secs(20);
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -275,15 +277,19 @@ pub fn with_game(app: &AppHandle, on: bool) {
 async fn pick_model(app: &AppHandle) -> Result<Model, String> {
     let st = app.state::<JarvisState>();
     let wanted = config(&app.state::<Db>()).model;
-    let known = st.models.lock().as_ref().filter(|(t, m)| t.elapsed() < MODELS_FOR && !m.is_empty()).map(|(_, m)| m.clone());
+    let known = st.models.lock().as_ref().filter(|(t, m)| t.elapsed() < if m.is_empty() { CLOSED_FOR } else { MODELS_FOR }).map(|(_, m)| m.clone());
     let models = match known {
         Some(m) => m,
         None => {
-            let m = st.ollama.models().await.map_err(|_| "Ollama est fermé, je fais sans l'IA.".to_string())?;
-            *st.models.lock() = Some((Instant::now(), m.clone()));
-            m
+            // Fermé : retenu aussi, car Windows met deux secondes à le dire.
+            let m = st.ollama.models().await;
+            *st.models.lock() = Some((Instant::now(), m.as_ref().cloned().unwrap_or_default()));
+            m.unwrap_or_default()
         }
     };
+    if models.is_empty() {
+        return Err("Ollama est fermé, je fais sans l'IA.".into());
+    }
     ollama::choose(&models, &wanted).cloned().ok_or_else(|| "Aucune IA installée : choisissez-en une dans Paramètres, Jarvis.".to_string())
 }
 
@@ -768,6 +774,20 @@ async fn answer(app: &AppHandle, question: &str, out: &Aloud) -> AppResult<(Answ
         return Ok((Answer { text: plain_answer(&blocks), by: "pulse", sources: sources(&blocks), blocks, ..Default::default() }, known));
     }
 
+    // Une question simple sur les données : Pulse a déjà la phrase, l'IA ne ferait qu'attendre.
+    if let [c] = &known[..] {
+        if is_plain(question) {
+            let b = consult(app, c.clone()).await?;
+            let mut said = b.clone();
+            if let Some(d) = intent::detail(question, &b) {
+                said.headline = d;
+            }
+            let blocks = vec![b];
+            let suggest = unanswered(&blocks);
+            return Ok((Answer { text: plain_answer(&[said]), by: "pulse", sources: sources(&blocks), blocks, suggest, ..Default::default() }, known));
+        }
+    }
+
     let reason = if game.is_some() {
         Err("Sans l'IA pendant la partie.".to_string())
     } else {
@@ -839,6 +859,17 @@ async fn answer(app: &AppHandle, question: &str, out: &Aloud) -> AppResult<(Answ
         }
     }
     Ok((Answer { text: plain_answer(&said), by: "pulse", note: Some(note), sources: sources(&blocks), blocks, suggest, ..Default::default() }, known))
+}
+
+/// « Combien j'ai dépensé en restaurants ? » : un fait. « Tu trouves que je dépense trop ? » : une discussion, pour l'IA.
+fn is_plain(question: &str) -> bool {
+    let q = crate::finance::norm(&question.replace('’', "'"));
+    let words: Vec<&str> = q.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    const TALK: &[&str] = &[
+        "pourquoi", "trop", "penses", "pensez", "trouves", "trouvez", "conseil", "conseils", "conseille", "devrais", "faudrait", "vaut", "mieux", "compare", "comparer", "comparaison", "explique", "expliquer", "analyse", "analyser", "resume", "raconte", "avis",
+        "normal", "grave", "inquiet", "inquieter", "economiser", "reduire", "ameliorer", "optimiser", "si", "comment", "tendance", "evolution", "difference", "plutot", "alors", "sauf", "hors", "sans", "moyenne", "ou",
+    ];
+    words.len() <= 12 && !words.iter().any(|w| TALK.contains(w))
 }
 
 /// Notes de jeu introuvables sur Steam : Claude peut chercher ailleurs.
@@ -1105,6 +1136,7 @@ pub async fn jarvis_ask(app: AppHandle, question: String, spoken: Option<bool>) 
     let st = app.state::<JarvisState>();
     *st.last_used.lock() = Some(Instant::now());
     let _busy = voice::busy(&app);
+    voice::mark(&app, "question posée");
     // En appel, une question tapée reçoit aussi une réponse à voix haute.
     let out = Aloud::new(if spoken || voice::in_call(&app) { voice::answer(&app) } else { None });
     let result = tokio::select! {
@@ -1635,6 +1667,16 @@ mod tests {
     }
 
     #[test]
+    fn knows_a_simple_question() {
+        for q in ["Combien j'ai dépensé en restaurants ce mois-ci ?", "J'ai quoi demain ?", "Et en transports ?", "Il me reste combien ?", "Ça va le PC ?"] {
+            assert!(is_plain(q), "{q}");
+        }
+        for q in ["Tu trouves que je dépense trop ?", "Pourquoi mes ventes baissent ?", "Comment réduire mes abonnements ?", "Tu penses quoi de mes dépenses en restaurants ?"] {
+            assert!(!is_plain(q), "{q}");
+        }
+    }
+
+    #[test]
     fn shortcuts_are_valid() {
         use tauri_plugin_global_shortcut::Shortcut;
         for k in [Config::default().shortcut.as_str(), "Alt+KeyJ", "Control+Alt+Shift+KeyK", "Super+F9", "Control+Space", "Alt+Digit1"] {
@@ -1677,17 +1719,23 @@ mod tests {
         tools::tests::sample(&db);
         let now = Local::now();
         let only = std::env::var("PULSE_TEST_ASK").unwrap_or_default();
+        // Ce que Pulse ne sait pas dire seul : avis, humeur, sous-entendus, mémoire.
         let list = [
-            "Combien j'ai dépensé en restaurants ce mois-ci ?", "J'ai quoi demain ?", "Ça va le PC ?", "Combien j'ai sur mon compte ?", "Mes budgets tiennent le coup ?", "J'ai dépensé combien en tout ce mois-ci ?",
-            "J'ai joué combien de temps cette semaine ?", "Merci Jarvis", "Tu penses que je dépense trop ?", "J'ai combien d'épargne ?", "C'est quoi mes rendez-vous de la semaine ?", "Raconte-moi une blague",
+            "Tu trouves que je dépense trop en restaurants ?", "Raconte-moi une blague.", "Je suis crevé ce soir.", "J'ai eu mon permis !", "Ça pique les yeux ton écran.", "J'entends rien.",
+            "Ma sœur vient d'ouvrir un restaurant à Nantes.", "C'est quoi le prénom de mon frère ?", "Une idée pour ce week-end ?", "Tu fais quoi de beau ?", "Tu penses quoi de mes budgets ?", "Explique-moi ce que tu sais faire.",
         ];
+        const ABOUT: &str = "\n- « Mon frère s'appelle Tom »\n- « J'adore le rap français »\n- « On lance une société d'e-commerce à deux »";
+        // La première fois, l'IA lit ses consignes ; ensuite, elle s'en souvient.
+        let t = Instant::now();
+        ai.prime(&model, &system_prompt("Léa", ABOUT), &functions(false, true)).await.unwrap();
+        println!("consignes lues en {:.0} s", t.elapsed().as_secs_f32());
         let mut long = vec![];
         for q in list.iter().filter(|q| only.is_empty() || only.split('|').any(|o| q.contains(o))) {
             let known = intent::guess(q, None, &[], now.date_naive());
             let t = Instant::now();
             let first = std::sync::OnceLock::new();
-            let subject = Subject { system: system_prompt("Léa", ""), functions: functions(false, true), now: moment(now), turns: &[], question: q, known: &known, first: !known.is_empty() };
-            let r = think(&ai, &model, subject, |c| std::future::ready(tools::tests::offline(&db, &c)), &|_| { let _ = first.set(t.elapsed()); }, &|_| {}).await;
+            let subject = Subject { system: system_prompt("Léa", ABOUT), functions: functions(false, true), now: moment(now), turns: &[], question: q, known: &known, first: !known.is_empty() };
+            let r = think(&ai, &model, subject, |c| std::future::ready(tools::tests::offline(&db, &c)), &|_| { let _ = first.set(t.elapsed()); }, &|k| println!("    (retient : {k})")).await;
             let said = match r {
                 Ok(t) => t.text,
                 Err(Failure::Unverified { blocks, .. }) => format!("(sans l'IA) {}", plain_answer(&blocks)),

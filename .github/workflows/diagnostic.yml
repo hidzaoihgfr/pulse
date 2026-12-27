@@ -10,16 +10,11 @@ concurrency:
   group: reelle-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  essai:
+  construire:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache/restore@v4
-        with:
-          path: voix
-          key: voix-parakeet-v3-supertonic-3
-      - uses: LABSN/sound-ci-helpers@8d23f568d34e481a2ce2bc94445795476d29b53a
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -43,8 +38,58 @@ jobs:
           cd src-tauri
           cargo build --release --locked --features tauri/custom-protocol,essai
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          "EXE=$env:GITHUB_WORKSPACE\src-tauri\target\release\pulse.exe" >> $env:GITHUB_ENV
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pulse-essai
+          path: src-tauri/target/release/pulse.exe
+          retention-days: 2
+
+  # La voix d'un côté, les ordres de l'autre : deux machines à la fois.
+  essai:
+    needs: construire
+    strategy:
+      fail-fast: false
+      matrix:
+        partie: [voix, ordres]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pulse-essai
+          path: sortie
+      - uses: actions/cache/restore@v4
+        if: matrix.partie == 'voix'
+        with:
+          path: voix
+          key: voix-parakeet-v3-supertonic-3
+      - uses: LABSN/sound-ci-helpers@8d23f568d34e481a2ce2bc94445795476d29b53a
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Préparer
+        shell: pwsh
+        run: |
+          "EXE=$env:GITHUB_WORKSPACE\sortie\pulse.exe" >> $env:GITHUB_ENV
+          # Autorise le pilotage de la fenêtre (la variable d'environnement est ignorée en administrateur).
+          $reg = "HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+          New-Item $reg -Force | Out-Null
+          Set-ItemProperty $reg "pulse.exe" "--remote-debugging-port=9222 --remote-allow-origins=*"
+          npm install --no-save --no-package-lock --prefix .github/essai playwright-core 2>&1 | Select-Object -Last 1
+      - name: Donner des ordres
+        if: matrix.partie == 'ordres'
+        shell: pwsh
+        run: |
+          powershell -NoProfile -File .github\essai\cobayes.ps1
+          powershell -NoProfile -File .github\essai\jeu.ps1
+          node .github/essai/ordres.mjs $env:EXE
+          $code = $LASTEXITCODE
+          echo "--- sortie d'erreur"; Get-Content err2.txt -Tail 40
+          echo "--- Discord"; Get-Content discord.txt -Encoding utf8 -ErrorAction SilentlyContinue
+          exit $code
       - name: Piloter l'application
+        if: matrix.partie == 'voix'
         shell: pwsh
         run: |
           Get-CimInstance Win32_SoundDevice | ForEach-Object { "son : $($_.Name) $($_.Status)" }
@@ -63,11 +108,6 @@ jobs:
           $voix = "$env:LOCALAPPDATA\app.pulse.dashboard\voix"
           New-Item -ItemType Directory -Force $voix | Out-Null
           if (Test-Path voix) { Copy-Item voix\* $voix -Recurse }
-          # Autorise le pilotage de la fenêtre (la variable d'environnement est ignorée en administrateur).
-          $reg = "HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
-          New-Item $reg -Force | Out-Null
-          Set-ItemProperty $reg "pulse.exe" "--remote-debugging-port=9222 --remote-allow-origins=*"
-          npm install --no-save --no-package-lock --prefix .github/essai playwright-core 2>&1 | Select-Object -Last 1
           # À la place d'ElevenLabs : une voix de synthèse, sur cette machine.
           python -m pip install --quiet sherpa-onnx numpy
           $env:PYTHONIOENCODING = "utf-8"
@@ -79,7 +119,7 @@ jobs:
           $code = $LASTEXITCODE
           $env:PULSE_VOIX = ""
           echo "--- voix d'essai"; Get-Content voix.txt -Encoding utf8
-          echo "--- sortie d'erreur"; Get-Content err.txt -Tail 40
+          echo "--- sortie d'erreur"; Get-Content err.txt -Tail 80
           echo "--- erreurs gardées"; Get-Content "$env:APPDATA\app.pulse.dashboard\erreurs.txt" -ErrorAction SilentlyContinue
           echo "--- journal de Windows"
           Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error','Windows Error Reporting'} -MaxEvents 8 -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'pulse' } | ForEach-Object { $_.Message }

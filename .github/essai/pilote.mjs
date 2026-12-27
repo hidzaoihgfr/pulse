@@ -90,6 +90,7 @@ if (process.env.PULSE_VOIX) {
   const talk = () => bar.locator(".jv-turn").evaluateAll((l) => l.map((x) => [x.querySelector(".jv-question")?.textContent, x.querySelector(".jv-answer p")?.textContent].join(" -> ")));
   const answer = (word) => until(word, async () => (await talk()).at(-1)?.includes(word));
   const silent = () => until("silence", async () => !(await bar.locator("text=/Jarvis parle/").count()) && !(await bar.locator('[placeholder="Jarvis parle…"]').count()));
+  const speaks = async () => (await bar.locator("text=/Couper la voix/").count()) > 0;
   const expect = (ok, what, seen) => {
     if (!ok) throw new Error(what + " : " + JSON.stringify(seen));
     return JSON.stringify(seen);
@@ -180,6 +181,7 @@ if (process.env.PULSE_VOIX) {
     return expect(!(await state()) && !f.visible, "la croix ne raccroche pas", f) + " " + said.slice(0, 120);
   });
   // Hors appel : « OK Jarvis », puis on le coupe en parlant, puis on enchaîne sans redire son nom.
+  let asked = 0;
   await step("OK Jarvis, une question d'une traite", async () => {
     await call("jarvis_reset");
     await voice({ wake: true, interrupt: true });
@@ -188,12 +190,13 @@ if (process.env.PULSE_VOIX) {
     const n = (await talk()).length;
     await play("ok-restaurants");
     await until("réponse", async () => (await talk()).length > n && (await talk()).at(-1).includes("74,50"));
+    asked = (await talk()).length;
     return (await talk()).at(-1);
   });
   await step("OK Jarvis, enchaîner sans redire son nom", async () => {
+    // Il parle encore, puis se tait : le micro reste ouvert quelques secondes.
+    await until("il parle", speaks, 8000);
     await silent();
-    await wait(600);
-    look(true);
     await play("transports");
     await answer("transport");
     return (await talk()).join(" | ");
@@ -202,12 +205,12 @@ if (process.env.PULSE_VOIX) {
     await silent();
     await until("écoute refermée", async () => !(await bar.locator('[placeholder="Vous pouvez enchaîner…"]').count()), 12000);
     const seen = await talk();
-    return expect(seen.length === 2, "il s'est répondu à lui-même", seen);
+    return expect(seen.length === asked + 1, "il s'est répondu à lui-même", seen.slice(asked - 1));
   });
   await step("OK Jarvis, le couper en parlant", async () => {
     await play("ok-resume");
-    await until("il parle", async () => bar.locator('[placeholder="Jarvis parle…"], text=/Couper la voix/').count(), 20000);
-    await wait(1200);
+    await until("il parle", speaks, 20000);
+    look(true);
     const t = Date.now();
     await play("stop");
     await until("silence", async () => !(await bar.locator("text=/Couper la voix/").count()), 4000);
