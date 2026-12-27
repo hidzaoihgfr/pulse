@@ -13,6 +13,11 @@ concurrency:
 jobs:
   ia:
     if: contains(github.event.head_commit.message, '[ia]')
+    strategy:
+      fail-fast: false
+      matrix:
+        modele: ["qwen3:8b", "qwen3.5:9b", "ministral-3:8b", "gemma4:e4b"]
+    name: ia (${{ matrix.modele }})
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -28,10 +33,6 @@ jobs:
           rm -rf target/sherpa-onnx-prebuilt
           cargo clean -p sherpa-onnx-sys
           mkdir -p ../dist && echo "<html></html>" > ../dist/index.html
-      - uses: actions/cache@v4
-        with:
-          path: ia
-          key: ia-qwen3-8b
       - name: Ollama et son modèle
         shell: pwsh
         run: |
@@ -40,12 +41,12 @@ jobs:
           $env:OLLAMA_MODELS = "$PWD\ia"
           Start-Process ollama\ollama.exe serve -NoNewWindow -RedirectStandardError ollama.txt
           Start-Sleep 4
-          ollama\ollama.exe pull qwen3:8b 2>&1 | Select-Object -Last 1
+          ollama\ollama.exe pull ${{ matrix.modele }} 2>&1 | Select-Object -Last 1
       - name: Conversation
         shell: pwsh
         working-directory: src-tauri
         env:
-          PULSE_TEST_OLLAMA: qwen3:8b
+          PULSE_TEST_OLLAMA: ${{ matrix.modele }}
         run: |
           # Un programme lancé par l'étape d'avant s'est arrêté avec elle.
           $env:OLLAMA_MODELS = "$env:GITHUB_WORKSPACE\ia"

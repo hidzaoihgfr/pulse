@@ -344,6 +344,7 @@ Ta façon de parler, le plus important :\n\
 - La réponse d'abord, dès les premiers mots. Varie tes débuts de phrase, et n'annonce jamais ce que tu vas dire.\n\
 - Donne ce qui est demandé, rien de plus : pas de comparaison, de rappel ni de conseil que la question ne demande pas.\n\
 - N'écris jamais « selon les données », « enregistré », « s'élève à », « opérations », « n'hésitez pas », « en résumé », « bien sûr », « je suis là pour vous aider ». Ne répète pas la question.\n\
+- Si on te raconte quelque chose, réagis à ce qui est dit, avec chaleur, comme un ami ; ne parle ni de chiffres ni de données.\n\
 - Suis l'humeur : léger pour ce qui est léger, sobre pour un souci, doux quand la personne est fatiguée ou déçue. Un peu d'humour sec quand ça vient tout seul, jamais forcé.\n\
 - De vraies phrases, comme à voix haute : jamais une étiquette suivie de deux-points et d'une valeur.\n\
 - Pas d'emoji. Dis « vous », jamais « tu » ni « t'as ».\n\
@@ -446,6 +447,8 @@ fn formal(text: &str) -> String {
             (r"\b(t)u vas\b", "vous allez"),
             (r"\b(t)u ne (\w{2,})es\b", "vous ne ${2}ez"),
             (r"\b(t)u (\w{2,})es\b", "vous ${2}ez"),
+            (r"\b(t)u t['’](\w{2,})es\b", "vous vous ${2}ez"),
+            (r"\b(t)u (?:te|t['’]) ?(\w{2,})s\b", "vous vous ${2}z"),
             (r"\b(t)(?:on|a)\b", "votre"),
             (r"\b(t)es\b", "vos"),
             (r"\b(t)oi\b", "vous"),
@@ -458,7 +461,25 @@ fn formal(text: &str) -> String {
     if !too_familiar(text) {
         return text.to_string();
     }
-    let mut t = text.to_string();
+    // « Fais gaffe à… » : un ordre donné en tutoyant, en début de phrase.
+    static ORDERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|[.!?…,:] |\bet )([Ff]ais|[Vv]a|[Dd]is|[Pp]rends|[Mm]ets|[Vv]iens|[Tt]iens|[Rr]este|[Pp]rofite|[Ee]ssaie|[Rr]egarde|[Ee]vite|[Éé]vite|[Pp]ense|[Gg]arde|[Rr]epose)(-toi)?\b").expect("motif valide"));
+    let mut t = ORDERS
+        .replace_all(text, |c: &regex::Captures| {
+            let low = c[2].to_lowercase();
+            let polite = match low.as_str() {
+                "fais" => "faites".to_string(),
+                "va" => "allez".into(),
+                "dis" => "dites".into(),
+                "prends" => "prenez".into(),
+                "mets" => "mettez".into(),
+                "viens" => "venez".into(),
+                "tiens" => "tenez".into(),
+                w => format!("{w}z"),
+            };
+            let polite = if c[2].starts_with(char::is_uppercase) { tools::capital(&polite) } else { polite };
+            format!("{}{polite}{}", &c[1], if c.get(3).is_some() { "-vous" } else { "" })
+        })
+        .into_owned();
     for (r, to) in RULES.iter() {
         t = r
             .replace_all(&t, |c: &regex::Captures| {
@@ -661,7 +682,10 @@ fn too_familiar(text: &str) -> bool {
     if text.starts_with("t'") || text.contains(" t'") {
         return true;
     }
-    text.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "tu" | "te" | "tes" | "toi" | "ta"))
+    let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    // « Ton frère », mais pas « d'un ton léger ».
+    let yours = |i: usize| words[i] == "ton" && i + 1 < words.len() && !(i > 0 && matches!(words[i - 1], "un" | "le" | "ce" | "du" | "au" | "quel" | "bon" | "même" | "seul"));
+    words.iter().enumerate().any(|(i, w)| matches!(*w, "tu" | "te" | "tes" | "toi" | "ta") || yours(i))
 }
 
 /// Réponse écrite par Pulse à partir des mêmes données.
@@ -773,6 +797,8 @@ async fn answer(app: &AppHandle, question: &str, out: &Aloud) -> AppResult<(Answ
     };
     let known = match outside::city_given(app, &st.outside, question).await {
         Some(c) => vec![c],
+        // « Ma sœur vient d'ouvrir un restaurant » ne parle pas de vos dépenses au restaurant.
+        None if memory::notice(question).is_some() => vec![],
         None => intent::guess(question, game.as_deref(), &last, Local::now().date_naive()),
     };
 
@@ -985,6 +1011,12 @@ async fn act(app: &AppHandle, question: &str) -> AppResult<Option<Answer>> {
             command::Talk::There => phrases::pick(phrases::THERE).into(),
             command::Talk::Repeat => again.unwrap_or_else(|| "Je n'ai encore rien dit.".into()),
             command::Talk::Bye => phrases::bye(Local::now()).into(),
+            command::Talk::Joke => phrases::pick(phrases::JOKES).into(),
+            command::Talk::Skills => phrases::pick(phrases::SKILLS).into(),
+            command::Talk::Tired => phrases::pick(phrases::TIRED).into(),
+            command::Talk::Happy => phrases::pick(phrases::HAPPY).into(),
+            command::Talk::Sad => phrases::pick(phrases::SAD).into(),
+            command::Talk::Bored => phrases::pick(phrases::BORED).into(),
         };
         let mut a = Answer { chat: true, hang_up: t == command::Talk::Bye && voice::in_call(app), ..say(text) };
         if t == command::Talk::Repeat {
@@ -1713,6 +1745,9 @@ mod tests {
             ("T'as rien demain, et tu peux dormir.", "Vous n'avez rien demain, et vous pouvez dormir."),
             ("Tu dépenses surtout pour ta voiture et tes jeux.", "Vous dépensez surtout pour votre voiture et vos jeux."),
             ("De rien, Léa. 😊", "De rien, Léa."),
+            ("Tom, c'est le prénom de ton frère.", "Tom, c'est le prénom de votre frère."),
+            ("Ton budget a débordé. Fais attention au logement.", "Votre budget a débordé. Faites attention au logement."),
+            ("Tu te reposes ce soir, et repose-toi bien.", "Vous vous reposez ce soir, et reposez-vous bien."),
             // Déjà correct : inchangé.
             ("Y a-t-il un souci ? Sur un ton calme, non.", "Y a-t-il un souci ? Sur un ton calme, non."),
         ] {
@@ -1733,8 +1768,8 @@ mod tests {
         let only = std::env::var("PULSE_TEST_ASK").unwrap_or_default();
         // Ce que Pulse ne sait pas dire seul : avis, humeur, sous-entendus, mémoire.
         let list = [
-            "Tu trouves que je dépense trop en restaurants ?", "Raconte-moi une blague.", "Je suis crevé ce soir.", "J'ai eu mon permis !", "Ça pique les yeux ton écran.", "J'entends rien.",
-            "Ma sœur vient d'ouvrir un restaurant à Nantes.", "C'est quoi le prénom de mon frère ?", "Une idée pour ce week-end ?", "Tu fais quoi de beau ?", "Tu penses quoi de mes budgets ?", "Explique-moi ce que tu sais faire.",
+            "Tu trouves que je dépense trop en restaurants ?", "Ça pique les yeux ton écran.", "J'entends rien.",
+            "Ma sœur vient d'ouvrir un restaurant à Nantes.", "C'est quoi le prénom de mon frère ?", "Une idée pour ce week-end ?", "Tu fais quoi de beau ?", "Tu penses quoi de mes budgets ?", "J'ai un examen demain, je stresse.", "Tu préfères les chats ou les chiens ?",
         ];
         const ABOUT: &str = "\n- « Mon frère s'appelle Tom »\n- « J'adore le rap français »\n- « On lance une société d'e-commerce à deux »";
         // La première fois, l'IA lit ses consignes ; ensuite, elle s'en souvient.
@@ -1743,7 +1778,7 @@ mod tests {
         println!("consignes lues en {:.0} s", t.elapsed().as_secs_f32());
         let mut long = vec![];
         for q in list.iter().filter(|q| only.is_empty() || only.split('|').any(|o| q.contains(o))) {
-            let known = intent::guess(q, None, &[], now.date_naive());
+            let known = if memory::notice(q).is_some() { vec![] } else { intent::guess(q, None, &[], now.date_naive()) };
             let t = Instant::now();
             let first = std::sync::OnceLock::new();
             let subject = Subject { system: system_prompt("Léa", ABOUT), functions: functions(false, true), now: moment(now), turns: &[], question: q, known: &known, first: !known.is_empty() };

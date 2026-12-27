@@ -211,6 +211,14 @@ pub enum Talk {
     There,
     Repeat,
     Bye,
+    /// « Raconte-moi une blague », « qu'est-ce que tu sais faire ? »
+    Joke,
+    Skills,
+    /// Ce que la personne ressent : une petite IA y répond maladroitement.
+    Tired,
+    Happy,
+    Sad,
+    Bored,
 }
 
 /// La phrase sans les mots qui ne changent rien (« bon alors Jarvis… »).
@@ -226,13 +234,19 @@ pub fn small_talk(q: &str) -> Option<Talk> {
     re!(HOW, r"^(?:(?:bonjour|bonsoir|salut|coucou|hello|yo) )?(?:(?:comment )?ca va|comment (?:vas-tu|tu vas|allez-vous|vous allez)|tu vas bien|vous allez bien|(?:c est )?la forme)(?: (?:bien|toi|vous|aujourd hui|ce matin|ce soir))*$");
     re!(THERE, r"^(?:allo|(?:est-ce que )?(?:tu es|t es|vous etes) (?:la|toujours la|encore la)|(?:est-ce que )?(?:tu m|vous m) (?:entends|entendez|ecoutes|ecoutez)(?: bien)?|il y a quelqu un)?$");
     re!(REPEAT, r"^(?:(?:tu peux|peux-tu|vous pouvez|pouvez-vous) )?(?:repete[rsz]?|repetez|redis|redire|redites)(?:[ -](?:moi|le|la|ca|s il (?:te|vous) plait|stp|svp|la (?:reponse|phrase)|encore))*$|^(?:pardon|comment|quoi|hein|(?:je n |j )ai (?:pas|rien) (?:compris|entendu|suivi))$");
+    re!(JOKE, r"^(?:(?:raconte|dis|fais|sors|donne)[- ]?(?:moi|nous)?|tu (?:as|connais)|t as|vous (?:avez|connaissez)|encore|une autre|je veux) ?(?:moi |nous )?(?:une )?(?:autre |petite )?blagues?(?: (?:drole|courte|marrante|stp|svp|s il (?:te|vous) plait))*$|^fais[- ]moi rire$");
+    re!(SKILLS, r"^(?:(?:explique|dis|montre)[- ]moi )?(?:(?:qu est-ce|ce) que (?:tu sais|tu peux|vous savez|vous pouvez) (?:faire|m apporter)|tu (?:sais|peux) faire quoi|a quoi tu sers|tu sers a quoi|que sais-tu faire)(?: (?:exactement|en fait|pour moi))*$|^(?:de l )?aide$");
+    re!(TIRED, r"^(?:(?:pff|bon|la|ce soir|ce matin|aujourd hui) )*je suis (?:trop |vraiment |tellement |un peu |super |completement )*(?:creve|crevee|fatigue|fatiguee|epuise|epuisee|ko|mort|morte|claque|claquee|lessive|lessivee|naze|vanne|vannee)(?: (?:ce soir|ce matin|aujourd hui|la|de fatigue))*$");
+    re!(HAPPY, r"^(?:(?:ca y est|yes|ouais|enfin|au fait) )*(?:j ai (?:eu mon (?:permis|bac|diplome|brevet|bts|code)|reussi(?: (?:mon|ma|mes|l|le|la) .+)?|gagne(?: (?:la|ma|une|le) (?:partie|game|match|finale))?|trouve (?:un|du) (?:travail|boulot|taf|stage)|ete pris(?:e)?)|on a gagne(?: .{0,20})?|je suis (?:trop |tellement |super )*(?:content|contente|heureux|heureuse|fier|fiere)(?: .{0,30})?)$");
+    re!(SAD, r"^(?:(?:pff|bon) )*(?:je suis (?:trop |vraiment |un peu |tellement )*(?:triste|deprime|deprimee|decu|decue|degoute|degoutee|au bout du rouleau|a bout)(?: .{0,20})?|ca (?:ne )?va pas(?: (?:fort|bien|du tout|trop|aujourd hui))*|(?:quelle |sale |mauvaise |grosse )+journee(?: de merde| pourrie)?|j ai (?:tout |encore )?perdu(?: (?:la|ma) (?:partie|game))?)$");
+    re!(BORED, r"^je (?:m ennuie|me fais chier|sais pas quoi faire|ne sais pas quoi faire)(?: .{0,16})?$");
     let p = flat(q);
     // « Jarvis » seul : il est appelé. Une phrase vide ne l'est pas.
     if p.trim().is_empty() {
         return None;
     }
     let t = bare(&p, &[]);
-    [(&*THANKS, Talk::Thanks), (&*BYE, Talk::Bye), (&*HELLO, Talk::Hello), (&*HOW, Talk::HowAreYou), (&*THERE, Talk::There), (&*REPEAT, Talk::Repeat)].into_iter().find(|(r, _)| r.is_match(&t)).map(|(_, t)| t).filter(|k| *k != Talk::There || !t.is_empty() || is(&p, &["jarvis"]))
+    [(&*JOKE, Talk::Joke), (&*SKILLS, Talk::Skills), (&*TIRED, Talk::Tired), (&*HAPPY, Talk::Happy), (&*SAD, Talk::Sad), (&*BORED, Talk::Bored), (&*THANKS, Talk::Thanks), (&*BYE, Talk::Bye), (&*HELLO, Talk::Hello), (&*HOW, Talk::HowAreYou), (&*THERE, Talk::There), (&*REPEAT, Talk::Repeat)].into_iter().find(|(r, _)| r.is_match(&t)).map(|(_, t)| t).filter(|k| *k != Talk::There || !t.is_empty() || is(&p, &["jarvis"]))
 }
 
 /// Commencer un appel (« on s'appelle ? »), ou raccrocher.
@@ -1207,6 +1221,15 @@ mod tests {
     #[test]
     fn holds_a_conversation() {
         for (q, want) in [
+            ("Raconte-moi une blague.", Talk::Joke),
+            ("Une autre blague !", Talk::Joke),
+            ("Explique-moi ce que tu sais faire.", Talk::Skills),
+            ("Jarvis, qu'est-ce que tu sais faire ?", Talk::Skills),
+            ("Je suis crevé ce soir.", Talk::Tired),
+            ("J'ai eu mon permis !", Talk::Happy),
+            ("On a gagné !", Talk::Happy),
+            ("Ça va pas trop aujourd'hui.", Talk::Sad),
+            ("Je m'ennuie.", Talk::Bored),
             ("Merci beaucoup Jarvis.", Talk::Thanks),
             ("C'est bon, merci !", Talk::Thanks),
             ("Bonjour Jarvis", Talk::Hello),

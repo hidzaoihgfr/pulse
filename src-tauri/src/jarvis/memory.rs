@@ -223,7 +223,7 @@ macro_rules! re {
 }
 
 fn flat(q: &str) -> String {
-    norm(&q.replace('’', "'")).split_whitespace().collect::<Vec<_>>().join(" ")
+    norm(&q.replace('’', "'").replace('œ', "oe")).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// « Retiens que mon frère s'appelle Tom » : ce qu'il faut retenir.
@@ -252,7 +252,7 @@ pub fn notice(q: &str) -> Option<Kind> {
     re!(PROJECT, r"^(?:(?:je|on|nous) (?:lance|lancons|prepare|preparons|monte|montons|cree|creons|developpe|developpons|construis|bosse|travaille|travaillons) (?:sur |un |une |ma |mon |mes |notre |nos |des |dans |chez |comme )|mon projet|mes projets|notre projet|(?:j'ai|on a) (?:un|le|pour) projet)");
     re!(HABIT, r"^(?:d'habitude|en general|generalement|tous les (?:jours|matins|midis|soirs|lundis|mardis|mercredis|jeudis|vendredis|samedis|dimanches|week-?ends)|toutes les (?:semaines|nuits)|chaque (?:jour|matin|midi|soir|semaine|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|week-?end)|le (?:matin|midi|soir|week-?end|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)),? (?:je|j'|on|nous)|^je (?:me (?:leve|couche|reveille)|mange|dors|m'entraine|fais du \w+|vais (?:a la|au|en) \w+) .*(?:tous les|toutes les|chaque|d'habitude|en general|vers|a \d+ ?h)");
     re!(TASTE, r"^(?:j'adore|j'aime|je deteste|je prefere|je kiffe|je n'aime pas|j'aime pas|je suis fan|je hais|j'ai horreur|je ne supporte pas|je supporte pas|(?:mon|ma|mes) \w+(?: \w+)? (?:prefere|favori)(?:e|s|es)?)\b");
-    re!(YOU, r"^(?:je m'appelle|appelle[sz]?-moi|j'habite|je vis (?:a|en|au|avec)|je viens de (?:paris|\w+ille|\w+)$|je suis (?:etudiant|lyceen|collegien|allergique|vegetarien|vegan|ne|nee|gaucher|gauchere|droitier|en couple|marie|developpeu|apprenti|salarie|independant|auto-entrepreneur|a mon compte)|j'ai \d+ ans|mon anniversaire|(?:mon|ma|mes) (?:frere|soeur|pere|mere|parents|copain|copine|femme|mari|fils|fille|chien|chat|associe|associee|patron|patronne|meilleur ami|meilleure amie|pote|voiture|pc)\b.*\b(?:s'appelle|s'appellent|est|sont|a|c'est|fait)\b)");
+    re!(YOU, r"^(?:je m'appelle|appelle[sz]?-moi|j'habite|je vis (?:a|en|au|avec)|je viens de (?:paris|\w+ille|\w+)$|je suis (?:etudiant|lyceen|collegien|allergique|vegetarien|vegan|ne|nee|gaucher|gauchere|droitier|en couple|marie|developpeu|apprenti|salarie|independant|auto-entrepreneur|a mon compte)|j'ai \d+ ans|mon anniversaire|(?:mon|ma|mes) (?:frere|soeur|pere|mere|parents|copain|copine|femme|mari|fils|fille|chien|chat|associe|associee|patron|patronne|meilleur ami|meilleure amie|pote|voiture|pc)\b.*\b(?:s'appelle|s'appellent|est|sont|a|c'est|fait|vient d[e']|habite|travaille|bosse|joue|aime|adore|deteste|prefere|lance)\b)");
     [(&*GAME, Kind::Game), (&*PROJECT, Kind::Project), (&*HABIT, Kind::Habit), (&*TASTE, Kind::Taste), (&*YOU, Kind::You)].into_iter().find(|(r, _)| r.is_match(&p)).map(|(_, k)| k)
 }
 
@@ -377,6 +377,7 @@ mod tests {
             ("Je me lève à 7 h en général.", Kind::Habit),
             ("Je m'appelle Léa.", Kind::You),
             ("Mon chien s'appelle Pixel.", Kind::You),
+            ("Ma sœur vient d'ouvrir un restaurant à Nantes.", Kind::You),
         ] {
             assert_eq!(notice(q), Some(want), "{q}");
         }

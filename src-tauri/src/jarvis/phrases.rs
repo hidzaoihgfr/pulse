@@ -19,6 +19,25 @@ pub const LOST: List = &["Ça, je ne sais pas encore le faire.", "Là, je ne sai
 pub const UNSURE: List = &["Là, je n'ai pas l'info, et je préfère ne rien inventer.", "Je n'ai rien de sûr là-dessus.", "Honnêtement, je ne sais pas."];
 pub const CANCELLED: List = &["C'est annulé.", "Voilà, comme avant.", "Oublié, tout est comme avant."];
 pub const LISTENING: &str = "Je vous écoute.";
+pub const TIRED: List = &["Alors on lève le pied. Je m'occupe du reste.", "Une bonne nuit, et on n'en parle plus.", "Allez-y doucement, rien ne presse."];
+pub const HAPPY: List = &["Bravo, c'est mérité !", "Ça, ça se fête. Félicitations !", "Magnifique. Je suis content pour vous."];
+pub const SAD: List = &["Mauvaise journée, alors. Je reste dans le coin.", "Je suis désolé. Dites-moi si je peux aider.", "Ça arrive aux meilleurs. Demain sera plus léger."];
+pub const BORED: List = &["Un jeu, un film, ou une blague ?", "On peut arranger ça : musique, jeu, ou une blague ?"];
+pub const SKILLS: List = &[
+    "Vos chiffres, votre agenda, la météo, l'actualité. Je pilote aussi la musique, vos applications et Discord. Dites « mode jeu », pour voir.",
+    "Un peu de tout : vos comptes, votre agenda, votre PC, votre musique. Et je retiens ce que vous me dites de vous.",
+];
+/// Une petite IA raconte très mal les blagues.
+pub const JOKES: List = &[
+    "Un zéro croise un huit. Il lui dit : jolie, la ceinture.",
+    "Pourquoi les plongeurs plongent-ils en arrière ? Parce que sinon, ils tombent dans le bateau.",
+    "Deux grains de sable arrivent à la plage. L'un dit à l'autre : c'est noir de monde.",
+    "J'ai une blague sur les magasins. Mais elle n'a pas supermarché.",
+    "Quel est le comble pour un électricien ? De ne pas être au courant.",
+    "Que dit un escargot quand il croise une limace ? Oh, un naturiste.",
+    "Pourquoi les fantômes mentent-ils si mal ? Parce qu'on voit clair à travers.",
+    "Que fait une fraise sur un cheval ? Tagada, tagada.",
+];
 
 const MORNING: List = &["Bonjour. Bien dormi ?", "Bonjour. Par quoi on commence ?", "Bonjour. Je vous écoute."];
 const DAY: List = &["Bonjour. Je vous écoute.", "Bonjour. Qu'est-ce qu'il vous faut ?", "Bonjour. Dites-moi."];
@@ -59,7 +78,7 @@ pub fn bye(now: impl Timelike) -> &'static str {
 
 /// Formule toute faite, sans rien de personnel : elle peut être gardée sur le PC.
 pub fn is_stock(text: &str) -> bool {
-    const ALL: &[List] = &[WAIT, NOTED, DONE, THANKS, THERE, FINE, REFUSED, LOST, UNSURE, CANCELLED, MORNING, DAY, EVENING, NIGHT, SEE_YOU, GOOD_EVENING, GOOD_NIGHT, &[LISTENING]];
+    const ALL: &[List] = &[WAIT, NOTED, DONE, THANKS, THERE, FINE, REFUSED, LOST, UNSURE, CANCELLED, MORNING, DAY, EVENING, NIGHT, SEE_YOU, GOOD_EVENING, GOOD_NIGHT, TIRED, HAPPY, SAD, BORED, SKILLS, JOKES, &[LISTENING]];
     ALL.iter().any(|l| l.contains(&text))
 }
 
