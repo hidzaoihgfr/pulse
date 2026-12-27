@@ -191,7 +191,12 @@ mod tests {
                     // Il se tait ; le son déjà parti s'entend encore un instant.
                     (end, cut) = (from, from + rate / 10);
                 }
-                if !matches!(step, Step::Nothing | Step::Talking) {
+                // Baisser la voix un instant n'interrompt rien ; mais il ne doit pas le faire pour sa propre voix.
+                if step == Step::Soften {
+                    println!("      {:.1} s : il baisse la voix", from as f32 / RATE as f32);
+                    assert!(user.is_some() || self.echo > 0.0, "voix baissée sans personne");
+                }
+                if !matches!(step, Step::Nothing | Step::Talking | Step::Soften | Step::Restore) {
                     out.push((from as f32 / RATE as f32, step));
                 }
             }

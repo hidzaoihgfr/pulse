@@ -201,6 +201,29 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
       if (a.id === "d1") return { draft: { id: "d2", question: "", system: "", web: false, followUp: true, estimate: 0.03, remaining: 4.55, items: [{ title: "Finances, cette année", on: true, lines: ["Cette année : 13 420,00 € de dépenses.", "- Dépenses « Abonnements » : 1 152,00 €"] }] } } as T;
       return { answer: { text: "Commencez par les abonnements : 96,00 € par mois, 1 152,00 € cette année. C'est la dépense la plus facile à réduire, car elle repart toute seule chaque mois, sans vous demander votre avis.", by: "claude", note: null, blocks: [], actions: [], exclusive: false, undo: null, suggest: false, sources: [{ title: "Exemple de source", url: "https://example.com" }], cost: 0.041 } } as T;
     }
+    case "memory_state": return structuredClone((mem.memory ??= { config: { learn: true }, games: ["Rocket League", "Minecraft"], hour: 21, facts: [
+      { id: 1, kind: "vous", text: "Mon frère s'appelle Tom", source: "demande", at: Date.now() / 1000 - 86_400 },
+      { id: 2, kind: "gout", text: "J'adore le rap français", source: "entendu", at: Date.now() / 1000 },
+      { id: 3, kind: "projet", text: "On lance une société d'e-commerce à deux", source: "entendu", at: Date.now() / 1000 - 40_000 },
+      { id: 4, kind: "habitude", text: "Tous les mardis, je vais à la salle", source: "entendu", at: Date.now() / 1000 - 300_000 },
+    ] })) as T;
+    case "memory_configure": (mem.memory as any).config = a.value; return null as T;
+    case "memory_forget": { const m = mem.memory as any; if (m) m.facts = m.facts.filter((f: any) => f.id !== a.id); return null as T; }
+    case "memory_clear": (mem.memory as any).facts = []; return null as T;
+    case "memory_add": (mem.memory as any).facts.unshift({ id: Date.now(), kind: "vous", text: a.text, source: "page", at: Date.now() / 1000 }); return null as T;
+    case "modes_list": return structuredClone((mem.modes ??= { on: "Jeu", modes: [
+      { name: "Jeu", withGames: true, steps: ["Coupe les notifications", "Lance la musique", "Mets le volume de la musique à 30 %", "Mets le fond d'écran Verre liquide"] },
+      { name: "Cinéma", withGames: false, steps: ["Mets la musique en pause", "Range toutes les fenêtres", "Mets le fond d'écran Soie noire"] },
+    ] })) as T;
+    case "modes_check": return a.steps.map((s: string) => (/tartiflette/i.test(s) ? "Jarvis ne comprend pas cette ligne." : null)) as T;
+    case "modes_save": { const m = mem.modes as any; m.modes = [...m.modes.filter((x: any) => x.name !== (a.old ?? a.mode.name)), a.mode]; return null as T; }
+    case "modes_delete": { const m = mem.modes as any; m.modes = m.modes.filter((x: any) => x.name !== a.name); return null as T; }
+    case "modes_run": (mem.modes as any).on = a.on ? a.name : null; return (a.on ? `Mode ${a.name.toLowerCase()}, c'est parti.` : "Fin du mode, tout est comme avant.") as T;
+    case "initiatives_config": return (mem.initiatives ??= { enabled: true, morning: true, heat: true, disk: true }) as T;
+    case "initiatives_configure": mem.initiatives = a.value; return null as T;
+    case "discord_state": return { clientId: "", hasSecret: false, linked: false, redirect: "http://localhost" } as T;
+    case "jarvis_notice": return (location.search.includes("matin") ? { kind: "matin", text: "Bonjour Léa. À Lyon, 4 °C et un ciel couvert, jusqu'à 9 °C cet après-midi. Dentiste, aujourd'hui à 15 h. Le PC va bien.",
+      blocks: [{ title: "Agenda, aujourd'hui", headline: "", lines: [{ label: "27 décembre à 15:00", value: "Dentiste" }], alerts: [], excerpt: null, link: null }] } : null) as T;
     case "jarvis_action_confirm": return { text: "C'est noté.", undo: "u2" } as T;
     case "jarvis_action_undo": return "C'est annulé." as T;
     case "jarvis_configure": mem.jarvis = a.value; return null as T;

@@ -97,6 +97,17 @@ fn looks_like_game(path: &str, gpu: Option<f32>, ignored: &[String]) -> bool {
     from_library(&p) || gpu.map(|g| g >= MIN_GPU).unwrap_or(false)
 }
 
+/// Ce programme est-il un jeu, en cours ou déjà joué ? Dans le doute, oui : on ne touche pas à sa fenêtre.
+pub fn is_one(app: &AppHandle, pid: u32, path: &str) -> bool {
+    let db = app.state::<Db>();
+    if desktop::is_windows_component(path) || NOT_GAMES.contains(&desktop::file_stem(&path.to_lowercase())) || ignored(&db).iter().any(|i| i.eq_ignore_ascii_case(path)) {
+        return false;
+    }
+    let playing = app.state::<GamesState>().active.lock().as_ref().map(|s| s.path.eq_ignore_ascii_case(path)).unwrap_or(false);
+    let known = || db.0.lock().query_row("SELECT 1 FROM game_sessions WHERE path = ?1 COLLATE NOCASE LIMIT 1", [path], |_| Ok(())).is_ok();
+    playing || from_library(path) || desktop::fullscreen_foreground().map(|f| f.pid == pid).unwrap_or(false) || known()
+}
+
 /// Nom du jeu : dossier de la bibliothèque, sinon description du programme, titre de la fenêtre ou nom du fichier.
 fn game_name(path: &str, description: Option<String>, title: &str) -> String {
     let lower = path.to_lowercase();
@@ -283,6 +294,7 @@ fn run(app: AppHandle) {
             state.playing.store(false, Ordering::Relaxed);
             desktop::yield_cpu(false);
             system::set_fast(&app, false);
+            crate::jarvis::with_game(&app, false);
             if !dismissed && t.long_enough() {
                 finish(&app, &t.session);
             }
@@ -325,6 +337,7 @@ fn run(app: AppHandle) {
         state.playing.store(true, Ordering::Relaxed);
         desktop::yield_cpu(true);
         crate::jarvis::on_game_start(&app);
+        crate::jarvis::with_game(&app, true);
         tracker = Some(t);
         candidate = None;
     }
@@ -337,6 +350,7 @@ fn finish(app: &AppHandle, s: &GameSession) {
         log::warn!("mode jeu : {e}");
     }
     let _ = app.emit("game://ended", s);
+    crate::jarvis::initiatives::after_game(app, &s.name, s.gpu_temp_max);
     if settings::ui_bool(&db, "notifications", true) {
         let _ = app.notification().builder().title(format!("{} : session terminée", s.name)).body(summary(s)).show();
     }

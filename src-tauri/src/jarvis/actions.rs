@@ -4,13 +4,14 @@
 use super::command::{MediaAsk, Request, Target, THEM};
 use super::facts::{date as short_date, hour, money, near, Line};
 use super::tools::{capital, shorten};
-use super::{intent, memory, phrases, voice};
+use super::orders::{Discord, Glass};
+use super::{discord, initiatives, intent, memory, modes, neighbours, phrases, voice, JarvisState};
 use crate::{
     agenda::{self, Event, EventInput},
     db::Db,
     error::{AppError, AppResult},
     finance::{self, norm, Transaction, TxInput},
-    friends, launcher, media, settings,
+    desktop, friends, launcher, media, pc, settings,
 };
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime};
 use rusqlite::{params, params_from_iter, types::Value as Sql};
@@ -36,6 +37,18 @@ pub enum Op {
     Page(&'static str),
     Open(launcher::Entry),
     Browse(launcher::Page),
+    Window(pc::Running, pc::Move),
+    Desktop(bool),
+    /// Programme (vide : tout le PC), nom à dire, réglage.
+    Level(String, String, pc::Level),
+    Press(pc::Running, pc::Button),
+    Write(pc::Running, String),
+    Glass(Glass),
+    Echo(bool),
+    Discord(Discord),
+    Mode(String, bool),
+    NewMode(String, Vec<String>),
+    Alerts(bool),
     Remember(memory::Kind, String),
     Forget(Vec<memory::Fact>),
     /// Message à l'autre Pulse : (identifiant, nom, texte).
@@ -97,8 +110,10 @@ fn line(label: &str, value: impl Into<String>) -> Line {
 }
 
 fn plan(title: impl Into<String>, lines: Vec<Line>, button: &'static str, op: Op) -> Plan {
-    let danger = matches!(op, Op::DeleteTx(_) | Op::DeleteEvent(_) | Op::Forget(_)) || matches!(op, Op::Budget(_, 0));
-    let now = matches!(op, Op::Media(_) | Op::Page(_) | Op::Open(_) | Op::Browse(_) | Op::Remember(..)) || matches!(&op, Op::Setting { key, .. } if matches!(*key, "theme" | "accent" | "motion" | "scale" | "volume"));
+    let danger = matches!(op, Op::DeleteTx(_) | Op::DeleteEvent(_) | Op::Forget(_) | Op::Press(..) | Op::Discord(Discord::Call(_))) || matches!(op, Op::Budget(_, 0));
+    // Un bouton anodin se presse sans demander ; les autres attendent un clic.
+    let danger = danger && !matches!(&op, Op::Press(_, b) if !pc::is_risky(&b.label));
+    let now = !danger && matches!(op, Op::Window(..) | Op::Desktop(_) | Op::Level(..) | Op::Press(..) | Op::Write(..) | Op::Glass(_) | Op::Echo(_) | Op::Discord(_) | Op::Mode(..) | Op::Alerts(_)) || matches!(op, Op::Media(_) | Op::Page(_) | Op::Open(_) | Op::Browse(_) | Op::Remember(..)) || matches!(&op, Op::Setting { key, .. } if matches!(*key, "theme" | "accent" | "motion" | "scale" | "volume"));
     Plan { card: Card { id: uuid::Uuid::new_v4().to_string(), title: title.into(), lines, danger, button }, op, now, said: String::new(), ask: "" }
 }
 
@@ -304,6 +319,23 @@ pub fn prepare(db: &Db, r: Request, now: NaiveDateTime) -> AppResult<Prepared> {
                 n => Prepared::ask(told(plan("À oublier", lines, "Tout oublier", Op::Forget(list)), format!("{n} souvenirs à effacer."), "Je les oublie ?")),
             }
         }
+        Request::Glass(g) => Prepared::one("", plan("GlassDesk", vec![], "Oui", Op::Glass(g))),
+        Request::Echo(on) => Prepared::one("", plan("Deuxième écran", vec![], "Oui", Op::Echo(on))),
+        Request::Discord(d) => Prepared::one("", plan("Discord", vec![], "Oui", Op::Discord(d))),
+        Request::Alerts(on) => Prepared::one("", plan("Alertes de Jarvis", vec![], "Oui", Op::Alerts(on))),
+        Request::Mode { name, on } => Prepared::one("", plan(format!("Mode {name}"), vec![], "Oui", Op::Mode(name, on))),
+        Request::NewMode { name, steps } => {
+            if let Some((s, why)) = steps.iter().find_map(|s| modes::read(s).err().map(|e| (s, e))) {
+                Prepared::say(format!("« {s} » : {}", why.to_lowercase()))
+            } else {
+                let again = modes::find(db, &name).filter(|m| norm(&m.name) == norm(&name)).is_some();
+                let lines = steps.iter().enumerate().map(|(i, s)| line(&(i + 1).to_string(), capital(s))).collect();
+                let said = if again { format!("Le mode {name} existe déjà : je le remplace.") } else { format!("Un mode {name}, en {}.", super::facts::plural(steps.len(), "action", "actions")) };
+                Prepared::ask(told(plan(format!("Mode {name}"), lines, "Enregistrer", Op::NewMode(name, steps)), said, "Je l'enregistre ?"))
+            }
+        }
+        // Ces ordres-là ont besoin de voir le PC : `resolve` s'en est déjà occupé.
+        Request::Window { .. } | Request::Desktop(_) | Request::Level { .. } | Request::Press { .. } | Request::Write { .. } | Request::Morning => Prepared::say("Je ne peux pas faire ça ici."),
         Request::AddTx { cents: None, .. } => Prepared::say("Il me manque le montant."),
         Request::AddTx { kind, cents: Some(amount_cents), category, label, date } => {
             let category = category.unwrap_or(match kind {
@@ -488,8 +520,74 @@ pub fn resolve(app: &AppHandle, r: &Request) -> Option<Prepared> {
                 },
             })
         }
+        Request::Window { name, act } => Some(match with_app(app, name) {
+            Ok(list) => {
+                let title = |r: &pc::Running| format!("{} {}", match act { pc::Move::Close => "Fermer", pc::Move::Hide => "Réduire", _ => "Montrer" }, r.name);
+                many(list, |r| plan(title(&r), vec![], "Oui", Op::Window(r, *act)))
+            }
+            // « Passe sur Discord » alors qu'il est fermé : autant l'ouvrir.
+            Err(_) if *act == pc::Move::Front => return resolve(app, &Request::Open { name: name.clone(), web: false }),
+            Err(p) => p,
+        }),
+        Request::Desktop(on) => Some(Prepared::one("", plan("Bureau", vec![], "Oui", Op::Desktop(*on)))),
+        Request::Level { name, level } if name.is_empty() => Some(Prepared::one("", plan("Volume du PC", vec![], "Régler", Op::Level(String::new(), String::new(), *level)))),
+        Request::Level { name, level } => Some(match with_app(app, name) {
+            Ok(list) => many(list, |r| plan(format!("Son de {}", r.name), vec![], "Régler", Op::Level(desktop::file_stem(&r.path).to_string(), r.name, *level))),
+            Err(p) => p,
+        }),
+        Request::Press { label, name } => Some(match with_app(app, name) {
+            Ok(mut list) => {
+                let r = list.remove(0);
+                match pc::look(app, &r, label) {
+                    Ok(Some(b)) => {
+                        let (said, risky) = (format!("Presser « {} » dans {}.", b.label, r.name), pc::is_risky(&b.label));
+                        let p = plan(format!("« {} »", b.label), vec![line("Dans", r.name.clone())], "Presser", Op::Press(r, b));
+                        if risky { Prepared::ask(told(p, said, "")) } else { Prepared::one("", p) }
+                    }
+                    Ok(None) => Prepared::say(format!("Je ne vois pas de bouton « {label} » dans {}.", r.name)),
+                    Err(e) => Prepared::say(e.to_string()),
+                }
+            }
+            Err(p) => p,
+        }),
+        Request::Write { text, name } => Some(match with_app(app, name) {
+            Ok(mut list) => {
+                let r = list.remove(0);
+                Prepared::one("", plan(format!("Écrire dans {}", r.name), vec![], "Écrire", Op::Write(r, capital(text))))
+            }
+            Err(p) => p,
+        }),
+        Request::Discord(Discord::Call(who)) => Some(Prepared::ask(told(plan(format!("Appeler {who}"), vec![line("Sur", "Discord")], "Appeler", Op::Discord(Discord::Call(who.clone()))), format!("Un appel à {who} sur Discord."), ""))),
+        Request::Mode { name, .. } => match modes::find(&app.state::<Db>(), name) {
+            Some(_) => None,
+            None => Some(Prepared::say(format!("Je n'ai pas de mode « {name} ». Dites-moi ce qu'il fait : « crée un mode {name} : ouvre… »"))),
+        },
         _ => None,
     }
+}
+
+/// L'application visée, ou ce qu'il faut en dire. Un jeu est refusé d'emblée.
+fn with_app(app: &AppHandle, name: &str) -> Result<Vec<pc::Running>, Prepared> {
+    // « Discord et Spotify » : les deux.
+    let mut list = pc::find(name);
+    if list.is_empty() && name.contains(" et ") {
+        let all: Vec<_> = name.split(" et ").map(pc::find).collect();
+        if all.iter().all(|a| a.len() == 1) {
+            list = all.into_iter().flatten().collect();
+        }
+    }
+    if list.is_empty() {
+        return Err(Prepared::say(if name.is_empty() { "Je ne vois aucune fenêtre ouverte.".to_string() } else { format!("{} n'est pas ouvert.", capital(name)) }));
+    }
+    if let Some(g) = list.iter().find(|r| pc::is_game(app, r)) {
+        return Err(Prepared::say(format!("{} est un jeu : je ne touche pas à sa fenêtre.", g.name)));
+    }
+    Ok(list)
+}
+
+/// Une fiche par application trouvée. « Chrome » peut en désigner deux : toutes sont concernées.
+fn many(list: Vec<pc::Running>, make: impl Fn(pc::Running) -> Plan) -> Prepared {
+    Prepared { plans: list.into_iter().map(make).collect(), ..Default::default() }
 }
 
 fn delete_tx(x: &Transaction, cur: &str, today: NaiveDate) -> Plan {
@@ -551,6 +649,7 @@ type Row = Vec<(String, Sql)>;
 
 /// De quoi revenir en arrière.
 #[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum Undo {
     Remove(&'static str, String),
     /// Remet la ligne telle qu'elle était, tous champs compris.
@@ -560,6 +659,11 @@ pub enum Undo {
     Volume(f32),
     /// Souvenirs à remettre, et souvenir à retirer.
     Memory(Vec<memory::Fact>, Option<i64>),
+    /// Programme, volume et sourdine d'avant.
+    Level(String, f32, bool),
+    /// Le geste inverse.
+    Op(Box<Op>),
+    GlassBack,
 }
 
 fn snapshot(db: &Db, table: &'static str, id: &str) -> AppResult<Row> {
@@ -681,6 +785,9 @@ pub fn execute(app: &AppHandle, op: &Op) -> AppResult<(String, Option<Undo>)> {
         Op::Media(m) => {
             let state = media::current(app);
             if !matches!(m, MediaAsk::Volume(_) | MediaAsk::Louder(_)) && !state.active {
+                if let (MediaAsk::Play, Some(name)) = (m, wake_player(app)) {
+                    return Ok((phrases::with(&["Je lance {}.", "{}, tout de suite."], &name), None));
+                }
                 return Ok(("Rien ne joue en ce moment.".into(), None));
             }
             let now = (state.volume.unwrap_or(0.5) * 100.0).round() as i64;
@@ -719,8 +826,172 @@ pub fn execute(app: &AppHandle, op: &Op) -> AppResult<(String, Option<Undo>)> {
             friends::send(app, id, text)?;
             ("C'est envoyé.".into(), None)
         }
+        Op::Window(r, m) => {
+            pc::act(app, r, *m)?;
+            let text = match m {
+                pc::Move::Close => phrases::with(&["{} est fermé.", "Je ferme {}."], &r.name),
+                pc::Move::Hide => phrases::with(&["{} est rangé.", "Je range {}."], &r.name),
+                _ => phrases::pick(phrases::DONE).into(),
+            };
+            (text, (*m == pc::Move::Hide).then(|| Undo::Op(Box::new(Op::Window(r.clone(), pc::Move::Front)))))
+        }
+        Op::Desktop(on) => {
+            if !desktop::show_desktop(*on) {
+                return Err(AppError::msg("Windows n'a pas voulu ranger les fenêtres."));
+            }
+            (phrases::pick(if *on { &["Tout est rangé.", "Voilà le bureau."] } else { &["Tout est revenu.", "Voilà vos fenêtres."] }).into(), Some(Undo::Op(Box::new(Op::Desktop(!on)))))
+        }
+        Op::Level(program, name, want) => {
+            let Some((old, new)) = media::level(program, *want) else {
+                return Err(AppError::msg(format!("{name} ne joue aucun son en ce moment.")));
+            };
+            let who = if name.is_empty() { "Le PC".to_string() } else { name.clone() };
+            let text = match want {
+                pc::Level::Mute(true) => format!("{who} est muet."),
+                pc::Level::Mute(false) => format!("On entend de nouveau {}.", if name.is_empty() { "le PC" } else { name }),
+                _ => format!("{who} à {:.0} %.", new.0 * 100.0),
+            };
+            (text, Some(Undo::Level(program.clone(), old.0, old.1)))
+        }
+        Op::Press(r, b) => {
+            pc::press(app, r, b)?;
+            (phrases::pick(phrases::DONE).into(), None)
+        }
+        Op::Write(r, text) => {
+            pc::write(app, r, text)?;
+            (phrases::pick(&["C'est écrit.", "Voilà, c'est écrit."]).into(), None)
+        }
+        Op::Glass(g) => {
+            neighbours::glass(g)?;
+            let text = match g {
+                Glass::ScreenSaver => "Je mets l'écran de veille.".to_string(),
+                Glass::Paper(n) if !n.is_empty() => phrases::with(&["Voilà {}.", "{}, c'est en place."], &capital(n)),
+                _ => phrases::pick(phrases::DONE).into(),
+            };
+            (text, (*g != Glass::ScreenSaver).then_some(Undo::GlassBack))
+        }
+        Op::Echo(on) => {
+            neighbours::echo(*on)?;
+            ((if *on { "Je rappelle le deuxième écran." } else { "Le deuxième écran est coupé." }).into(), Some(Undo::Op(Box::new(Op::Echo(!on)))))
+        }
+        Op::Discord(d) => {
+            let text = match d {
+                Discord::Write { to, text } => discord::write(app, to, text)?,
+                Discord::Call(to) => discord::call(app, to)?,
+                d => tauri::async_runtime::block_on(discord::voice(app, d))?,
+            };
+            let back = match d {
+                Discord::Mute(on) => Some(Discord::Mute(!on)),
+                Discord::Deafen(on) => Some(Discord::Deafen(!on)),
+                Discord::Join { .. } => Some(Discord::Leave),
+                _ => None,
+            };
+            (text, back.map(|b| Undo::Op(Box::new(Op::Discord(b)))))
+        }
+        Op::Mode(name, on) => (mode(app, name, *on)?, on.then(|| Undo::Op(Box::new(Op::Mode(name.clone(), false))))),
+        Op::NewMode(name, steps) => {
+            modes::save(app, modes::Mode { name: name.clone(), steps: steps.clone(), with_games: false }, None)?;
+            (format!("C'est enregistré. Dites « mode {name} » quand vous voulez."), None)
+        }
+        Op::Alerts(on) => {
+            let old = initiatives::switch(app, *on)?;
+            let text = if *on { "Très bien, je vous préviendrai de nouveau." } else { "Entendu, je ne dis plus rien de moi-même." };
+            (text.into(), (old != *on).then(|| Undo::Op(Box::new(Op::Alerts(old)))))
+        }
         _ => return Err(AppError::msg("Action inconnue")),
     })
+}
+
+/// Lecteur de musique habituel, ouvert puis lancé dès qu'il répond. Renvoie son nom.
+fn wake_player(app: &AppHandle) -> Option<String> {
+    let usual = settings::get_raw(&app.state::<Db>(), media::PLAYER).ok().flatten().and_then(|v| v.as_str().map(String::from)).unwrap_or_else(|| "Spotify".into());
+    let mut found = launcher::find(app, &usual);
+    if found.len() != 1 {
+        return None;
+    }
+    let e = found.remove(0);
+    launcher::open(&e).ok()?;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        for _ in 0..40 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            if media::current(&app).active {
+                // Une seconde de plus : un lecteur qui s'ouvre annonce sa présence avant d'être prêt.
+                std::thread::sleep(std::time::Duration::from_millis(1000));
+                let _ = media::send(&app, media::MediaCommand::Play);
+                return;
+            }
+        }
+    });
+    Some(e.name)
+}
+
+/// Lance un mode, ou défait celui qui est en cours. Une étape qui échoue n'arrête pas les autres.
+pub fn mode(app: &AppHandle, name: &str, on: bool) -> AppResult<String> {
+    let st = app.state::<JarvisState>();
+    let db = app.state::<Db>();
+    let running = st.mode.lock().take();
+    let changed = || {
+        let _ = app.emit("jarvis://changed", "modes");
+    };
+    let restore = |undos: &[Undo]| undos.iter().for_each(|u| {
+        if let Err(e) = undo(app, u) {
+            log::warn!("fin de mode : {e}");
+        }
+    });
+    if !on {
+        let Some((name, undos)) = running else { return Err(AppError::msg("Aucun mode n'est en cours.")) };
+        restore(&undos);
+        changed();
+        return Ok(format!("Fin du mode {}, tout est comme avant.", name.to_lowercase()));
+    }
+    let m = modes::find(&db, name).ok_or_else(|| AppError::msg(format!("Je n'ai pas de mode « {name} ».")))?;
+    // D'un mode à l'autre, le premier se défait d'abord.
+    if let Some((_, undos)) = running {
+        restore(&undos);
+    }
+    let (mut undos, mut failed) = (vec![], vec![]);
+    let now = chrono::Local::now().naive_local();
+    for s in &m.steps {
+        let Ok(list) = modes::read(s) else {
+            failed.push(format!("« {s} »"));
+            continue;
+        };
+        for r in list {
+            let p = match resolve(app, &r) {
+                Some(p) => p,
+                None => prepare(&db, r, now)?,
+            };
+            if p.plans.is_empty() || p.exclusive {
+                failed.push(if p.say.is_empty() { format!("« {s} »") } else { p.say });
+                continue;
+            }
+            for p in p.plans {
+                match execute(app, &p.op) {
+                    Ok((_, u)) => undos.extend(u),
+                    Err(e) => failed.push(e.to_string()),
+                }
+            }
+        }
+    }
+    undos.reverse();
+    *st.mode.lock() = Some((m.name.clone(), undos));
+    changed();
+    let head = phrases::with(&["Mode {}, c'est parti.", "Mode {} en place."], &m.name.to_lowercase());
+    Ok(match failed.len() {
+        0 => head,
+        1 => format!("{head} Sauf une chose : {}", lower(&failed[0])),
+        n => format!("{head} Mais {n} choses n'ont pas marché : {}", lower(&failed.join(" "))),
+    })
+}
+
+fn lower(s: &str) -> String {
+    let proper = s.split(' ').next().is_some_and(|w| ["GlassDesk", "Écho", "Discord"].contains(&w));
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) if !proper => f.to_lowercase().collect::<String>() + c.as_str(),
+        _ => s.to_string(),
+    }
 }
 
 pub fn undo(app: &AppHandle, u: &Undo) -> AppResult<()> {
@@ -731,6 +1002,15 @@ pub fn undo(app: &AppHandle, u: &Undo) -> AppResult<()> {
     match u {
         Undo::Setting { area, key, value } => set_setting(app, area, key, value.clone()).map(|_| ()),
         Undo::Volume(v) => set_volume(app, (v * 100.0).round() as i64),
+        Undo::Level(program, v, muted) => {
+            media::level(program, pc::Level::Set((v * 100.0).round() as i64));
+            if *muted {
+                media::level(program, pc::Level::Mute(true));
+            }
+            Ok(())
+        }
+        Undo::GlassBack => neighbours::glass_back(),
+        Undo::Op(op) => execute(app, op).map(|_| ()),
         _ => Ok(()),
     }
 }

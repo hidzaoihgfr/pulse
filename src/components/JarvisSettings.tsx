@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { errorMessage, invoke, isTauri, listen, openExternal } from "../lib/ipc";
 import { useApp } from "../lib/store";
 import type { JarvisStatus, LauncherConfig, LauncherStatus } from "../lib/types";
+import { Initiatives } from "./Initiatives";
 import { Banner, CardTitle, Glass, Switch } from "./ui";
 
 interface TestResult {
@@ -348,6 +349,7 @@ export function JarvisSettings() {
         </div>
       )}
     </Glass>
+    <Initiatives />
     <Outside value={s.outside} onChange={load} />
     <Glass delay={0.04}>
       <CardTitle icon={<Wand2 size={15} />}>Ce que vous pouvez lui demander</CardTitle>

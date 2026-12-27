@@ -7,12 +7,20 @@ pub struct Fullscreen {
     pub title: String,
 }
 
+/// Fenêtre ordinaire, comme dans la barre des tâches.
+pub struct Win {
+    pub hwnd: isize,
+    pub pid: u32,
+    pub title: String,
+}
+
 #[cfg(windows)]
 pub use imp::*;
 
 #[cfg(windows)]
 mod imp {
-    use super::Fullscreen;
+    use super::{Fullscreen, Win};
+    use crate::pc::Move;
     use std::collections::HashSet;
     use windows::core::{HSTRING, PCWSTR, PWSTR};
     use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, RECT, TRUE, WPARAM};
@@ -222,6 +230,86 @@ mod imp {
         out
     }
 
+    /// Les mêmes, de la plus en avant à la plus en arrière. Le bureau n'en est pas une.
+    pub fn list_windows() -> Vec<Win> {
+        app_windows()
+            .into_iter()
+            .filter(|(h, _)| {
+                let mut buf = [0u16; 64];
+                let n = unsafe { GetClassNameW(*h, &mut buf) }.max(0) as usize;
+                !matches!(String::from_utf16_lossy(&buf[..n]).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd")
+            })
+            .map(|(h, pid)| Win { hwnd: h.0 as isize, pid, title: window_title(h) })
+            .collect()
+    }
+
+    /// Range ou montre une fenêtre.
+    pub fn place(hwnd: isize, what: Move) -> bool {
+        let w = HWND(hwnd as *mut _);
+        unsafe {
+            if !IsWindow(w).as_bool() {
+                return false;
+            }
+            match what {
+                Move::Hide => {
+                    let _ = ShowWindowAsync(w, SW_MINIMIZE);
+                }
+                Move::Full => {
+                    let _ = ShowWindowAsync(w, SW_MAXIMIZE);
+                    bring(w);
+                }
+                Move::Front => bring(w),
+                Move::Left | Move::Right => {
+                    let _ = ShowWindow(w, SW_RESTORE);
+                    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+                    if !GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
+                        return false;
+                    }
+                    let m = info.rcWork;
+                    let half = (m.right - m.left) / 2;
+                    let x = if what == Move::Left { m.left } else { m.left + half };
+                    // La bordure invisible des fenêtres laisserait un jour au milieu et en bas.
+                    let (mut outer, inner) = (RECT::default(), frame(w).unwrap_or_default());
+                    let _ = GetWindowRect(w, &mut outer);
+                    let (l, r, b) = (inner.left - outer.left, outer.right - inner.right, outer.bottom - inner.bottom);
+                    let _ = SetWindowPos(w, HWND_TOP, x - l, m.top, half + l + r, m.bottom - m.top + b, SWP_SHOWWINDOW);
+                    bring(w);
+                }
+                Move::Close => {
+                    let _ = PostMessageW(w, WM_CLOSE, WPARAM(0), LPARAM(0));
+                }
+            }
+        }
+        true
+    }
+
+    /// Met une fenêtre devant. Windows le refuse à un programme d'arrière-plan : on passe alors par son Alt + Tab.
+    unsafe fn bring(w: HWND) {
+        if IsIconic(w).as_bool() {
+            let _ = ShowWindow(w, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(w);
+        if GetForegroundWindow() != w {
+            SwitchToThisWindow(w, TRUE);
+        }
+    }
+
+    /// Depuis combien de temps personne n'a touché ni clavier ni souris.
+    pub fn idle() -> std::time::Duration {
+        use windows::Win32::System::SystemInformation::GetTickCount;
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+        let mut i = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        let ms = unsafe { if GetLastInputInfo(&mut i).as_bool() { GetTickCount().wrapping_sub(i.dwTime) } else { 0 } };
+        std::time::Duration::from_millis(ms as u64)
+    }
+
+    /// Réduit toutes les fenêtres, comme Windows + D, ou les remet.
+    pub fn show_desktop(on: bool) -> bool {
+        const MINIMIZE_ALL: usize = 419;
+        const UNDO_ALL: usize = 416;
+        unsafe { FindWindowW(windows::core::w!("Shell_TrayWnd"), None).ok().is_some_and(|t| PostMessageW(t, WM_COMMAND, WPARAM(if on { MINIMIZE_ALL } else { UNDO_ALL }), LPARAM(0)).is_ok()) }
+    }
+
     pub fn windowed_pids() -> HashSet<u32> {
         app_windows().into_iter().map(|(_, pid)| pid).collect()
     }
@@ -240,7 +328,7 @@ pub use stub::*;
 
 #[cfg(not(windows))]
 mod stub {
-    use super::Fullscreen;
+    use super::{Fullscreen, Win};
     use std::collections::HashSet;
 
     pub fn yield_cpu(_on: bool) {}
@@ -255,6 +343,21 @@ mod stub {
     }
     pub fn file_description(_path: &str) -> Option<String> {
         None
+    }
+    pub fn is_foreground(_: isize) -> bool {
+        false
+    }
+    pub fn idle() -> std::time::Duration {
+        Default::default()
+    }
+    pub fn list_windows() -> Vec<Win> {
+        vec![]
+    }
+    pub fn place(_: isize, _: crate::pc::Move) -> bool {
+        false
+    }
+    pub fn show_desktop(_: bool) -> bool {
+        false
     }
     pub fn windowed_pids() -> HashSet<u32> {
         HashSet::new()

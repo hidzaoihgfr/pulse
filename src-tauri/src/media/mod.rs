@@ -4,6 +4,13 @@
 
 #[cfg(windows)]
 mod win;
+#[cfg(windows)]
+pub use win::level;
+/// Réglage du son d'une application : rien à régler hors de Windows.
+#[cfg(not(windows))]
+pub fn level(_: &str, _: crate::pc::Level) -> Option<((f32, bool), (f32, bool))> {
+    None
+}
 
 use serde::{Deserialize, Serialize};
 use std::sync::mpsc::Sender;
@@ -100,6 +107,9 @@ pub fn start(app: AppHandle) {
         };
     }
 }
+
+/// Dernier lecteur de musique utilisé : « lance la musique » l'ouvre s'il est fermé.
+pub const PLAYER: &str = "media.player";
 
 pub fn duck(app: &AppHandle, on: bool) {
     use tauri::Manager;

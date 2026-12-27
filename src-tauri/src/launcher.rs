@@ -79,7 +79,7 @@ fn words(s: &str) -> Vec<String> {
 }
 
 /// Ressemblance entre 0 et 1. Tous les mots demandés doivent se retrouver, à une lettre près.
-fn score(name: &str, wanted: &str) -> f32 {
+pub fn score(name: &str, wanted: &str) -> f32 {
     let (n, w) = (words(name), words(wanted));
     let (jn, jw) = (n.concat(), w.concat());
     if jw.is_empty() || jn.is_empty() {

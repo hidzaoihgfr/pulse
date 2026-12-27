@@ -11,6 +11,7 @@ mod google;
 mod jarvis;
 mod launcher;
 mod media;
+mod pc;
 mod secrets;
 mod settings;
 mod shopify;
@@ -273,6 +274,18 @@ pub fn run() {
             jarvis::memory::memory_add,
             jarvis::memory::memory_forget,
             jarvis::memory::memory_clear,
+            jarvis::modes::modes_list,
+            jarvis::modes::modes_check,
+            jarvis::modes::modes_save,
+            jarvis::modes::modes_delete,
+            jarvis::modes::modes_run,
+            jarvis::initiatives::jarvis_notice,
+            jarvis::initiatives::initiatives_config,
+            jarvis::initiatives::initiatives_configure,
+            jarvis::initiatives::initiatives_try,
+            jarvis::discord::discord_state,
+            jarvis::discord::discord_link,
+            jarvis::discord::discord_unlink,
             jarvis::jarvis_cancel,
             friends::friends_state,
             friends::friends_configure,

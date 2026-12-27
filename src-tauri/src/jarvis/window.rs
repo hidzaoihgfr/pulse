@@ -91,6 +91,25 @@ fn show(app: &AppHandle, focus: bool) {
     });
 }
 
+/// Un mot de Jarvis lui-même : la barre s'affiche sans prendre la main, et sans réveiller son IA.
+pub fn notice(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let w = match app.get_webview_window(LABEL) {
+            Some(w) => w,
+            None => match create(&app) {
+                Ok(w) => w,
+                Err(e) => return log::warn!("barre Jarvis : {e}"),
+            },
+        };
+        if !w.is_visible().unwrap_or(false) && ANCHOR.lock().is_none() {
+            place(&app, &w);
+        }
+        reveal(&w);
+        let _ = app.emit_to(LABEL, "jarvis://notice", ());
+    });
+}
+
 fn conceal(w: &WebviewWindow) {
     let _ = w.hide();
     // Affichée sans la main, la fenêtre échappe au suivi de Tauri : on la cache aussi directement.

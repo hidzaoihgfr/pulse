@@ -1,9 +1,9 @@
-import { Activity, ArrowUp, AudioLines, Brain, ChevronDown, ExternalLink, Eraser, Mic, Phone, Sparkles, Square, TriangleAlert, VolumeX, X } from "lucide-react";
+import { Activity, ArrowUp, AudioLines, Brain, ChevronDown, ExternalLink, Eraser, Mic, Phone, Sparkles, Square, TriangleAlert, Volume2, VolumeX, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { errorMessage, invoke, listen, openExternal } from "../lib/ipc";
 import { useApp } from "../lib/store";
-import type { ClaudeDraft, JarvisAnswer, JarvisBlock, MemoryFact } from "../lib/types";
+import type { ClaudeDraft, JarvisAnswer, JarvisBlock, JarvisNotice, MemoryFact } from "../lib/types";
 import { ActionCards, UndoButton } from "./Actions";
 import { CallControls, CallPill, type CallState } from "./CallPill";
 import { Consent, type Choice } from "./Consent";
@@ -17,6 +17,8 @@ interface Exchange {
   draft?: ClaudeDraft;
   /** question posée à la voix : la réponse est lue */
   voice?: boolean;
+  /** dit par Jarvis de lui-même */
+  notice?: boolean;
 }
 
 const IDEAS = ["L'actu de mes stats", "Combien en restaurants ce mois-ci ?", "Qu'est-ce que j'ai demain ?"];
@@ -191,9 +193,22 @@ export function Bar() {
     invoke<Heard | null>("voice_take").then((q) => q && setQueued(q)).catch(() => {});
   }, []);
 
+  /** Un mot de Jarvis lui-même : affiché comme une réponse sans question. */
+  const hear = useCallback(() => {
+    invoke<JarvisNotice | null>("jarvis_notice")
+      .then((n) => {
+        if (!n) return;
+        const answer: JarvisAnswer = { text: n.text, blocks: n.blocks, by: "pulse", note: null, suggest: false, sources: [], cost: null, actions: [], exclusive: false, undo: null };
+        setPill(false);
+        setTalk((t) => [...t.slice(-5), { id: nextId.current++, question: "", answer, notice: true }]);
+      })
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     refresh();
     take();
+    hear();
     invoke<CallState | null>("voice_call_state").then(setCall).catch(() => {});
     const offs = [
       listen<{ call: CallState | null; error: string | null }>("voice://call", ({ call, error }) => {
@@ -209,6 +224,7 @@ export function Bar() {
         if (!error) window.setTimeout(() => !inCall.current && invoke("jarvis_rest").catch(() => {}), 2500);
       }),
       listen<boolean>("voice://follow", setFollow),
+      listen("jarvis://notice", hear),
       listen("jarvis://tuck", () => {
         flushSync(() => setPill(true));
         invoke("jarvis_resize", { height: 0, pill: true }).catch(() => {});
@@ -233,7 +249,7 @@ export function Bar() {
       listen<string>("jarvis://step", (s) => setStep((cur) => (cur == null ? cur : s))),
     ];
     return () => offs.forEach((o) => o.then((off) => off()));
-  }, [refresh, take, load]);
+  }, [refresh, take, hear, load]);
 
   // La fenêtre suit la hauteur du contenu.
   const small = pill && !!call;
@@ -396,7 +412,7 @@ export function Bar() {
   useEffect(() => {
     // En appel, il écoute sans arrêt : seule sa voix retient la barre.
     if (busy || pending || cards || hovered || small || follow || (call ? voice.state === "speaking" : voice.state !== "idle" && voice.state !== "error")) return;
-    const id = window.setTimeout(() => invoke("jarvis_rest").catch(() => {}), call ? TUCK_AFTER : 12_000);
+    const id = window.setTimeout(() => invoke("jarvis_rest").catch(() => {}), call ? TUCK_AFTER : talk.at(-1)?.notice ? 45_000 : 12_000);
     return () => window.clearTimeout(id);
   }, [busy, pending, cards, hovered, voice.state, talk, small, follow, !!call]);
 
@@ -522,7 +538,7 @@ export function Bar() {
           <div className="jv-talk" ref={scroll} aria-live="polite">
             {talk.map((x, i) => (
               <div key={x.id} className="jv-turn">
-                <div className="jv-question">{x.question}</div>
+                {x.question && <div className="jv-question">{x.question}</div>}
                 {(x.answer || x.error) && (
                   <Reply
                     key={x.answer?.by}
@@ -531,8 +547,14 @@ export function Bar() {
                     onConfirm={(id) => confirm(x, id)}
                     onDrop={dropCards}
                     onUndo={() => undo(x)}
-                    onClaude={claude && !busy && !x.draft && i === talk.length - 1 && x.answer?.by !== "claude" && !isAction(x.answer) ? () => prepare(x) : undefined}
+                    onClaude={claude && !busy && !x.draft && !x.notice && i === talk.length - 1 && x.answer?.by !== "claude" && !isAction(x.answer) ? () => prepare(x) : undefined}
                   />
+                )}
+                {x.notice && i === talk.length - 1 && !speaking && !busy && (
+                  <div className="row" style={{ gap: 8, marginTop: 8 }}>
+                    <button type="button" className="btn sm" onClick={() => say(x.answer?.text ?? "")}><Volume2 size={13} /> Écouter</button>
+                    <button type="button" className="btn ghost sm" onClick={close}>Merci</button>
+                  </div>
                 )}
                 {x.draft && <Consent key={x.draft.id} draft={x.draft} onSend={(c, web) => send(x, c, web)} onDrop={dropDraft} />}
                 {(waiting === x.id || (!x.answer && !x.error && !x.draft)) && <div className="jv-step">{step}</div>}

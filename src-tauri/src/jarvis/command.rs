@@ -4,7 +4,9 @@
 //! et rien n'est écrit sans validation. Quand la phrase n'est pas comprise ici, l'IA locale peut
 //! en extraire des morceaux (`from_fields`), relus par les mêmes fonctions.
 use super::check::Allowed;
+use super::orders::{self, Discord, Glass};
 use super::{intent, memory};
+use crate::pc::{Level, Move};
 use crate::finance::norm;
 use chrono::{Datelike, Duration, NaiveDate, NaiveTime};
 use regex::Regex;
@@ -58,13 +60,35 @@ pub enum Request {
     Remember(String),
     /// Ce qu'il faut effacer de la mémoire. Vide : tout.
     Forget(String),
+    /// Fenêtre d'une application. Nom vide : celle qui est devant.
+    Window { name: String, act: Move },
+    /// Tout ranger, ou tout remettre.
+    Desktop(bool),
+    /// Son d'une application, ou de tout le PC si le nom est vide.
+    Level { name: String, level: Level },
+    /// Bouton à presser dans une application.
+    Press { label: String, name: String },
+    /// Texte à taper dans une application, sans le valider.
+    Write { text: String, name: String },
+    Glass(Glass),
+    /// Le deuxième écran.
+    Echo(bool),
+    Discord(Discord),
+    /// Suite d'ordres enregistrée : la lancer, ou revenir comme avant.
+    Mode { name: String, on: bool },
+    NewMode { name: String, steps: Vec<String> },
+    /// Ce que Jarvis dit de lui-même : tout couper, ou tout remettre.
+    Alerts(bool),
+    /// Le point du matin.
+    Morning,
     Undo,
 }
 
 impl Request {
     /// Rien à attendre de plus : à la voix, il n'y a pas à laisser le temps de finir la phrase.
     pub fn is_whole(&self) -> bool {
-        matches!(self, Request::Media(_) | Request::Setting { .. } | Request::Page(_) | Request::Open { .. } | Request::Call(_) | Request::Undo)
+        matches!(self, Request::Media(_) | Request::Setting { .. } | Request::Page(_) | Request::Open { .. } | Request::Call(_) | Request::Undo | Request::Window { .. } | Request::Desktop(_) | Request::Level { .. } | Request::Glass(_) | Request::Echo(_) | Request::Mode { .. } | Request::Alerts(_) | Request::Morning)
+            || matches!(self, Request::Discord(d) if !matches!(d, Discord::Write { .. } | Discord::Call(_)))
     }
 }
 
@@ -501,12 +525,20 @@ fn capital(s: &str) -> String {
 
 pub fn parse(q: &str, today: NaiveDate) -> Vec<Request> {
     // Deux ordres en un, chacun avec son verbe : « ajoute… et supprime… ».
-    static AND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s+(?:et|puis)\s+(?:puis\s+|aussi\s+)?").expect("motif valide"));
-    let parts: Vec<&str> = AND.split(q).collect();
+    static AND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s*,\s*(?:et\s+|puis\s+|ensuite\s+)*|\s+(?:et|puis|ensuite)\s+(?:puis\s+|aussi\s+|ensuite\s+)?").expect("motif valide"));
+    // « Crée un mode… » contient d'autres ordres, qui ne sont pas à faire maintenant. Et une virgule dans un
+    // message n'annonce pas un second ordre.
+    if let Some(r) = parse_one(q, today) {
+        let free = matches!(r, Request::NewMode { .. } | Request::Remember(_) | Request::Write { .. } | Request::Discord(Discord::Write { .. }));
+        if free || (matches!(r, Request::Tell { .. }) && q.contains(',')) {
+            return vec![r];
+        }
+    }
+    let parts: Vec<&str> = AND.split(q).filter(|p| !p.trim().is_empty() && !matches!(norm(p).trim(), "jarvis" | "ok jarvis")).collect();
     if parts.len() > 1 {
         let found: Vec<Option<Request>> = parts.iter().map(|x| parse_one(x, today)).collect();
         if found.iter().all(Option::is_some) {
-            return found.into_iter().flatten().take(4).collect();
+            return found.into_iter().flatten().take(8).collect();
         }
     }
     parse_one(q, today).into_iter().collect()
@@ -531,6 +563,9 @@ fn parse_one(q: &str, today: NaiveDate) -> Option<Request> {
     if is(&p, &["combien", "quand", "pourquoi", "quel", "quelle", "quels", "quelles"]) {
         return None;
     }
+    if let Some(x) = orders::first(q) {
+        return Some(x);
+    }
     if let Some(t) = tell(q) {
         return Some(t);
     }
@@ -552,6 +587,9 @@ fn parse_one(q: &str, today: NaiveDate) -> Option<Request> {
     }
     if let Some(x) = page(&p) {
         return Some(Request::Page(x));
+    }
+    if let Some(x) = orders::then(q) {
+        return Some(x);
     }
     if let Some(x) = launch(q, &p) {
         return Some(x);
@@ -862,9 +900,6 @@ fn setting(p: &str) -> Option<Request> {
     if is(p, &["notifications", "notification"]) {
         return make("ui", "notifications", json!(on), "Notifications", if on { "Activées" } else { "Désactivées" });
     }
-    if p.contains(" mode jeu ") {
-        return make("ui", "gameMode", json!(on), "Mode jeu", state);
-    }
     if p.contains(" mises a jour auto") || p.contains(" mise a jour auto") {
         return make("ui", "autoUpdate", json!(on), "Mises à jour automatiques", if on { "Activées" } else { "Désactivées" });
     }
@@ -1110,7 +1145,6 @@ mod tests {
             ("change la couleur en vert", "accent", json!("#7ee2b8")),
             ("désactive les animations", "motion", json!("off")),
             ("désactive les notifications", "notifications", json!(false)),
-            ("active le mode jeu", "gameMode", json!(true)),
             ("désactive le mot d'activation", "wake", json!(false)),
             ("mets le volume de ta voix à 50 %", "volume", json!(0.5)),
         ] {

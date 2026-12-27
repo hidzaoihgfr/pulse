@@ -14,10 +14,15 @@ mod brief;
 mod check;
 mod claude;
 mod command;
+pub mod discord;
 mod facts;
+pub mod initiatives;
 mod intent;
 pub mod memory;
+pub mod modes;
+mod neighbours;
 mod ollama;
+mod orders;
 pub mod outside;
 mod phrases;
 mod steam;
@@ -93,6 +98,10 @@ pub struct JarvisState {
     undo: Mutex<Option<(String, Vec<actions::Undo>)>>,
     /// Actualité, météo, encyclopédie.
     outside: outside::Memory,
+    /// Mode en cours, et de quoi revenir comme avant.
+    mode: Mutex<Option<(String, Vec<actions::Undo>)>>,
+    /// Mot de Jarvis à afficher dans sa barre.
+    notice: Mutex<Option<initiatives::Notice>>,
 }
 
 #[derive(Default)]
@@ -116,6 +125,8 @@ impl JarvisState {
             plans: Mutex::default(),
             undo: Mutex::new(None),
             outside: Default::default(),
+            mode: Mutex::new(None),
+            notice: Mutex::new(None),
         }
     }
 }
@@ -161,6 +172,7 @@ fn config(db: &Db) -> Config {
 
 pub fn start(app: &AppHandle) {
     voice::start(app);
+    initiatives::start(app);
     let c = config(&app.state::<Db>());
     if c.enabled {
         let _ = apply_shortcut(app, Some(&c.shortcut));
@@ -243,6 +255,22 @@ pub fn on_game_start(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move { release(&app).await });
 }
+
+/// Le mode que l'utilisateur a choisi pour ses parties se lance avec elles…
+pub fn with_game(app: &AppHandle, on: bool) {
+    let Some(m) = modes::list(&app.state::<Db>()).into_iter().find(|m| m.with_games) else { return };
+    let running = app.state::<JarvisState>().mode.lock().as_ref().map(|(n, _)| *n == m.name);
+    // … et se défait avec elles, sauf s'il a été changé entre-temps.
+    if (on && running.is_none()) || (!on && running == Some(true)) {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = actions::mode(&app, &m.name, on) {
+                log::warn!("mode {} : {e}", m.name);
+            }
+        });
+    }
+}
+
 
 async fn pick_model(app: &AppHandle) -> Result<Model, String> {
     let st = app.state::<JarvisState>();
@@ -832,6 +860,12 @@ fn remember(st: &JarvisState, turn: Turn) {
 
 // ---------------- Commandes ----------------
 
+/// Hors du fil principal : certaines applications mettent du temps à répondre.
+async fn carry(app: &AppHandle, plans: Vec<actions::Plan>) -> AppResult<(String, Option<String>)> {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || run_plans(&app, &plans)).await.map_err(|e| AppError::msg(e.to_string()))?
+}
+
 /// Exécute des fiches validées, et garde de quoi revenir en arrière.
 fn run_plans(app: &AppHandle, plans: &[actions::Plan]) -> AppResult<(String, Option<String>)> {
     let (mut said, mut undos) = (vec![], vec![]);
@@ -893,7 +927,7 @@ async fn act(app: &AppHandle, question: &str) -> AppResult<Option<Answer>> {
                     *st.plans.lock() = waiting;
                     return Ok(Some(a));
                 }
-                let (text, undo) = run_plans(app, &waiting.plans)?;
+                let (text, undo) = carry(app, waiting.plans).await?;
                 return Ok(Some(Answer { undo, done: true, ..say(text) }));
             }
             None => {}
@@ -977,6 +1011,10 @@ async fn carry_out(app: &AppHandle, asked: Vec<command::Request>) -> AppResult<A
             Err(e) => say(e.to_string()),
         });
     }
+    if asked == [command::Request::Morning] {
+        let n = initiatives::morning(app).await;
+        return Ok(Answer { blocks: n.blocks, ..say(n.text) });
+    }
     if let [command::Request::Call(start)] = asked[..] {
         return Ok(match (start, voice::in_call(app)) {
             (true, true) => say("Nous sommes déjà en appel, je vous écoute.".into()),
@@ -1014,8 +1052,11 @@ async fn carry_out(app: &AppHandle, asked: Vec<command::Request>) -> AppResult<A
     }
     // Sans conséquence sur les données (musique, apparence, page) : fait tout de suite.
     if !plans.is_empty() && !exclusive && plans.iter().all(|p| p.now) {
-        let (text, undo) = run_plans(app, &plans)?;
-        return Ok(Answer { undo, done: true, ..say(text) });
+        // Une application fermée, un nom inconnu : il l'explique, ce n'est pas une panne.
+        return Ok(match carry(app, plans).await {
+            Ok((text, undo)) => Answer { undo, done: true, ..say(text) },
+            Err(e) => say(e.to_string()),
+        });
     }
     let a = Answer { actions: plans.iter().map(|p| p.card.clone()).collect(), exclusive, ..say(said.join(" ")) };
     *st.plans.lock() = Pending { plans, exclusive };
@@ -1032,8 +1073,9 @@ pub async fn jarvis_action_confirm(app: AppHandle, id: Option<String>) -> AppRes
     if chosen.is_empty() {
         return Err(AppError::msg("C'est trop vieux, redemandez-moi."));
     }
-    let (text, undo) = run_plans(&app, &chosen)?;
-    if !chosen.iter().any(|p| matches!(p.op, actions::Op::Tell(..))) {
+    let private = chosen.iter().any(|p| matches!(p.op, actions::Op::Tell(..)));
+    let (text, undo) = carry(&app, chosen).await?;
+    if !private {
         if let Some(t) = st.turns.lock().last_mut() {
             t.answer = text.clone();
         }
@@ -1093,7 +1135,7 @@ pub async fn jarvis_ask(app: AppHandle, question: String, spoken: Option<bool>) 
         return Ok(None);
     }
     // Ce qu'on écrit à l'autre personne, et ce qu'elle écrit, n'entre pas dans la mémoire relue par l'IA.
-    let private = command::asks_messages(&question) || command::parse(&question, Local::now().date_naive()).iter().any(|r| matches!(r, command::Request::Tell { .. }));
+    let private = command::asks_messages(&question) || command::parse(&question, Local::now().date_naive()).iter().any(|r| matches!(r, command::Request::Tell { .. } | command::Request::Write { .. } | command::Request::Discord(orders::Discord::Write { .. })));
     let db = app.state::<Db>();
     if !private && !answer.done && answer.actions.is_empty() && memory::config(&db).learn {
         if let Some(kind) = memory::notice(&question) {

@@ -1,4 +1,4 @@
-use crate::{db::Db, settings};
+use crate::{db::Db, pc::Level, settings};
 use super::{MediaCommand, MediaHandle, MediaState, SessionSummary};
 use base64::Engine;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
@@ -316,6 +316,10 @@ impl Worker {
         });
         let handle = self.app.state::<MediaHandle>();
         *handle.state.lock() = state.clone();
+        // Un navigateur n'est pas un lecteur de musique : le rouvrir ne relancerait rien.
+        if state.active && state.status == "playing" && state.app_name != self.last_emitted.app_name && ["Spotify", "Deezer", "Apple Music", "iTunes", "TIDAL", "VLC", "Lecteur multimédia"].contains(&state.app_name.as_str()) {
+            let _ = settings::set_raw(&self.app.state::<Db>(), super::PLAYER, &serde_json::json!(state.app_name));
+        }
         // On n'émet que si quelque chose a changé (hors horodatage).
         let mut a = state.clone();
         let mut b = self.last_emitted.clone();
@@ -578,3 +582,40 @@ fn toggle_mute(aumid: &str) {
     }
 }
 
+
+// ---------- Volume d'une application, ou de tout le PC ----------
+
+fn aim(now: f32, level: Level) -> f32 {
+    match level {
+        Level::Set(v) => v as f32 / 100.0,
+        Level::By(d) => now + d as f32 / 100.0,
+        Level::Mute(_) => now,
+    }
+    .clamp(0.0, 1.0)
+}
+
+/// Règle le son d'un programme (nom du fichier, sans « .exe »), ou de tout le PC si le nom est vide.
+/// Renvoie l'ancien réglage et le nouveau : (volume, coupé). `None` : il ne joue aucun son.
+pub fn level(program: &str, want: Level) -> Option<((f32, bool), (f32, bool))> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        if program.is_empty() {
+            let e = endpoint_volume()?;
+            let old = (e.GetMasterVolumeLevelScalar().ok()?, e.GetMute().map(|b| b.as_bool()).unwrap_or(false));
+            let new = (aim(old.0, want), if let Level::Mute(m) = want { m } else { false });
+            let _ = e.SetMasterVolumeLevelScalar(new.0, std::ptr::null());
+            let _ = e.SetMute(BOOL::from(new.1), std::ptr::null());
+            return Some((old, new));
+        }
+        let program = program.to_lowercase();
+        let list = audio_sessions(|n| n.trim_end_matches(".exe") == program);
+        let (_, first) = list.first()?;
+        let old = (first.GetMasterVolume().ok()?, first.GetMute().map(|b| b.as_bool()).unwrap_or(false));
+        let new = (aim(old.0, want), if let Level::Mute(m) = want { m } else { false });
+        for (_, v) in &list {
+            let _ = v.SetMasterVolume(new.0, std::ptr::null());
+            let _ = v.SetMute(BOOL::from(new.1), std::ptr::null());
+        }
+        Some((old, new))
+    }
+}

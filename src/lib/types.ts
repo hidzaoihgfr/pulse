@@ -1,5 +1,5 @@
 /** Sous-catégories des Paramètres, affichées dans la barre latérale. */
-export type SettingsTab = "look" | "home" | "jarvis" | "voice" | "links" | "system" | "updates" | "data" | "about";
+export type SettingsTab = "look" | "home" | "jarvis" | "voice" | "modes" | "memory" | "links" | "system" | "updates" | "data" | "about";
 export type PageId = "home" | "business" | "finances" | "agenda" | "friends" | "pc" | "media" | "settings";
 
 export interface CpuInfo {
@@ -121,6 +121,26 @@ export interface JarvisAnswer {
   done?: boolean;
   /** ce qu'il vient de retenir, au passage */
   kept?: MemoryFact | null;
+}
+export interface MemoryState {
+  config: { learn: boolean };
+  facts: MemoryFact[];
+  /** jeux les plus joués du mois */
+  games: string[];
+  /** début de la tranche de trois heures où il joue d'habitude */
+  hour: number | null;
+}
+/** Suite d'ordres sous un seul nom : « mode jeu ». */
+export interface JarvisMode {
+  name: string;
+  steps: string[];
+  withGames: boolean;
+}
+/** Mot de Jarvis lui-même. */
+export interface JarvisNotice {
+  kind: "matin" | "chaleur" | "disque";
+  text: string;
+  blocks: JarvisBlock[];
 }
 /** Un souvenir de Jarvis : une phrase de l'utilisateur, mot pour mot. */
 export interface MemoryFact {
