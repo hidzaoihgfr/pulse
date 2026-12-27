@@ -115,7 +115,9 @@ pub fn is_game(app: &AppHandle, r: &Running) -> bool {
 pub fn act(app: &AppHandle, r: &Running, m: Move) -> AppResult<()> {
     guard(app, r)?;
     let done = match m {
-        Move::Close => desktop::close_windows(&r.pids) > 0,
+        // Ses fenêtres à elle, et rien d'autre : le bureau appartient aussi à l'explorateur de fichiers, et toutes les applications
+        // du Microsoft Store partagent le même programme.
+        Move::Close => r.windows.iter().filter(|w| desktop::place(**w, Move::Close)).count() > 0,
         Move::Hide => r.windows.iter().filter(|w| desktop::place(**w, Move::Hide)).count() > 0,
         m => desktop::place(r.windows[0], m),
     };
@@ -130,7 +132,8 @@ pub fn is_risky(label: &str) -> bool {
         "envoy", "send", "publi", "poster", "post ", "partager", "share", "tweet", "bloquer", "block", "exclure", "bannir", "ban ", "kick", "signaler", "report", "quitter le serveur", "leave", "deconnect", "log out", "sign out",
         "confirm", "accept", "autoris", "allow", "oui, ", "appeler", "call", "transfer", "virement", "retirer",
     ];
-    RISKY.iter().any(|k| l.contains(k))
+    // « Oui » ou « OK » : on ne sait pas à quoi l'on répond.
+    ["oui", "yes", "ok", "continuer", "continue", "valider", "appliquer", "apply", "terminer"].contains(&l.trim()) || RISKY.iter().any(|k| l.contains(k))
 }
 
 /// Un bouton trouvé dans une fenêtre.
@@ -404,7 +407,7 @@ mod tests {
 
     #[test]
     fn asks_before_risky_buttons() {
-        for l in ["Supprimer le message", "Delete server", "Payer 12,99 €", "Envoyer", "Quitter le serveur", "Confirmer la commande", "Accepter et continuer"] {
+        for l in ["Supprimer le message", "Delete server", "Payer 12,99 €", "Envoyer", "Quitter le serveur", "Confirmer la commande", "Accepter et continuer", "Oui", "OK"] {
             assert!(is_risky(l), "{l}");
         }
         for l in ["Paramètres utilisateur", "Suivant", "Fichier", "Lecture", "Onglet suivant", "Actualiser", "Mode sombre"] {

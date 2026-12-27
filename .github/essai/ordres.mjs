@@ -122,7 +122,7 @@ await step("la fenêtre d'un jeu n'est jamais touchée", async () => {
   g.on("exit", () => (gone = true));
   await wait(2500);
   const seen = [];
-  for (const q of ["ferme jeu d'essai", "réduis jeu d'essai", "clique sur OK dans jeu d'essai", "ferme la fenêtre", "ferme le jeu"]) seen.push((await ask(q)).text);
+  for (const q of ["ferme jeu d'essai", "réduis jeu d'essai", "clique sur Suivant dans jeu d'essai", "ferme la fenêtre", "ferme le jeu"]) seen.push((await ask(q)).text);
   await wait(800);
   const alive = !gone;
   g.kill();
