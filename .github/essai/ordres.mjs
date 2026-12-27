@@ -123,7 +123,10 @@ await step("la fenêtre d'un jeu n'est jamais touchée", async () => {
   await wait(2500);
   const seen = [];
   for (const q of ["ferme jeu d'essai", "réduis jeu d'essai", "clique sur Suivant dans jeu d'essai", "ferme la fenêtre", "ferme le jeu"]) seen.push((await ask(q)).text);
+  const all = (await ask("range toutes les fenêtres")).text;
   await wait(800);
+  need(all.includes("sauf votre jeu") && look("Jeu d'essai").x >= 0, all);
+  await ask("passe sur Atelier");
   const alive = !gone;
   g.kill();
   await wait(2500);

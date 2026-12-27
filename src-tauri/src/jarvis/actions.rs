@@ -839,6 +839,12 @@ pub fn execute(app: &AppHandle, op: &Op) -> AppResult<(String, Option<Undo>)> {
             (text, (*m == pc::Move::Hide).then(|| Undo::Op(Box::new(Op::Window(r.clone(), pc::Move::Front)))))
         }
         Op::Desktop(on) => {
+            let open = pc::running();
+            if *on && open.iter().any(|r| pc::is_game(app, r)) {
+                // Un jeu est là : tout se range, sauf lui.
+                let hidden: Vec<_> = open.into_iter().filter(|r| pc::act(app, r, pc::Move::Hide).is_ok()).collect();
+                return Ok((if hidden.is_empty() { "Il n'y a que votre jeu, et je n'y touche pas." } else { "Tout est rangé, sauf votre jeu." }.into(), None));
+            }
             if !desktop::show_desktop(*on) {
                 return Err(AppError::msg("Windows n'a pas voulu ranger les fenêtres."));
             }
