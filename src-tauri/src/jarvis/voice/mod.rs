@@ -1058,7 +1058,8 @@ async fn fetch(app: &AppHandle, text: &str, before: &str, c: &Config, mut each: 
 /// Ce qui est envoyé à ElevenLabs, en morceaux. Lues ensemble, les phrases gardent une intonation naturelle.
 fn cut(text: &str, c: &Config) -> Vec<String> {
     let mut parts: Vec<String> = vec![];
-    let ready = |s: &String| if c.style().render == Render::Flash { spoken::spoken(s) } else { spoken::plain(s) };
+    // En chiffres, les modèles rapides avalent parfois les centimes : « 74,50 € » leur est écrit en toutes lettres.
+    let ready = |s: &String| if c.style().render == Render::Studio { spoken::plain(s) } else { spoken::spoken(s) };
     for s in spoken::sentences(text).iter().map(ready).filter(|s| !s.is_empty()) {
         match parts.last_mut() {
             Some(p) if p.chars().count() + s.chars().count() < CHUNK => *p += &format!(" {s}"),
