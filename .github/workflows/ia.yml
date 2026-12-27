@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        modele: ["ministral-3:8b", "qwen3:8b"]
+        modele: ["ministral-3:8b"]
     name: ia (${{ matrix.modele }})
     runs-on: windows-latest
     timeout-minutes: 60

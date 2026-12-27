@@ -318,7 +318,7 @@ fn is_them(item: &str, to: &str) -> bool {
 /// Ouvre la conversation d'une personne par le sélecteur rapide de Discord. Chaque étape est vérifiée :
 /// au moindre doute, on s'arrête sans avoir rien tapé dans une autre conversation.
 #[cfg(windows)]
-fn conversation(app: &AppHandle, to: &str) -> AppResult<Option<crate::pc::Running>> {
+fn conversation(app: &AppHandle, to: &str) -> AppResult<Option<(crate::pc::Running, super::window::Aside)>> {
     use crate::{desktop, finance::norm, pc};
     let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
     let Some(d) = pc::find("Discord").into_iter().find(|r| desktop::file_stem(&r.path).to_lowercase().starts_with("discord")) else {
@@ -331,6 +331,7 @@ fn conversation(app: &AppHandle, to: &str) -> AppResult<Option<crate::pc::Runnin
     if !desktop::is_foreground(d.windows[0]) {
         return Ok(None);
     }
+    let aside = super::window::aside(app);
     let switcher = |n: &str| ["selecteur", "switcher", "aller ?", "would you like", "rechercher"].iter().any(|k| norm(n).contains(k)) && !norm(n).contains("message");
     // Une fenêtre qui vient de passer devant n'a pas toujours encore le clavier : on le lui donne, puis on recommence.
     let opened = (0..2).any(|n| {
@@ -367,14 +368,14 @@ fn conversation(app: &AppHandle, to: &str) -> AppResult<Option<crate::pc::Runnin
         wait(250);
         pc::focused(&d.pids).is_some_and(|n| norm(&n).contains("message") && norm(&n).contains(norm(to).split(' ').next().unwrap_or("")))
     });
-    Ok(there.then_some(d))
+    Ok(there.then_some((d, aside)))
 }
 
 /// Écrit le message dans la conversation, sans l'envoyer.
 #[cfg(windows)]
 pub fn write(app: &AppHandle, to: &str, text: &str) -> AppResult<String> {
     use crate::pc;
-    let done = conversation(app, to)?.map(|d| pc::type_in(d.windows[0], text)).transpose()?;
+    let done = conversation(app, to)?.map(|(d, _aside)| pc::type_in(d.windows[0], text)).transpose()?;
     if done.is_some() {
         return Ok("C'est écrit. Relisez, puis Entrée.".into());
     }
@@ -388,7 +389,7 @@ pub fn write(app: &AppHandle, to: &str, text: &str) -> AppResult<String> {
 #[cfg(windows)]
 pub fn call(app: &AppHandle, to: &str) -> AppResult<String> {
     use crate::pc;
-    let Some(d) = conversation(app, to)? else { return Err(AppError::msg(format!("Je n'ai pas réussi à ouvrir la conversation avec {to}."))) };
+    let Some((d, _aside)) = conversation(app, to)? else { return Err(AppError::msg(format!("Je n'ai pas réussi à ouvrir la conversation avec {to}."))) };
     for label in ["Rejoindre l'appel", "Join Call", "Démarrer un appel vocal", "Commencer un appel vocal", "Lancer un appel vocal", "Start Voice Call"] {
         if let Some(b) = pc::look(app, &d, label)? {
             pc::press(app, &d, &b)?;

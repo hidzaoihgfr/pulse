@@ -5,7 +5,7 @@ use super::command::{MediaAsk, Request, Target, THEM};
 use super::facts::{date as short_date, hour, money, near, Line};
 use super::tools::{capital, shorten};
 use super::orders::{Discord, Glass};
-use super::{discord, initiatives, intent, memory, modes, neighbours, phrases, voice, JarvisState};
+use super::{discord, initiatives, intent, memory, modes, neighbours, phrases, voice, window, JarvisState};
 use crate::{
     agenda::{self, Event, EventInput},
     db::Db,
@@ -863,6 +863,7 @@ pub fn execute(app: &AppHandle, op: &Op) -> AppResult<(String, Option<Undo>)> {
             (text, Some(Undo::Level(program.clone(), old.0, old.1)))
         }
         Op::Press(r, b) => {
+            let _aside = window::aside(app);
             pc::press(app, r, b)?;
             (phrases::pick(phrases::DONE).into(), None)
         }

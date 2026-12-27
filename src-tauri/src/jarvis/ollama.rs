@@ -81,7 +81,8 @@ impl Ollama {
     pub async fn chat(&self, model: &Model, messages: &[Value], tools: Option<&Value>, mut each: impl FnMut(&str)) -> AppResult<Reply> {
         let mut body = json!({
             "model": model.name, "messages": messages, "stream": true, "keep_alive": KEEP_ALIVE,
-            "options": { "temperature": 0.5, "num_ctx": CONTEXT, "num_predict": 300 }
+            // Les modèles de Mistral inventent vite : ils se règlent très bas.
+            "options": { "temperature": if model.name.contains("stral") { 0.15 } else { 0.5 }, "num_ctx": CONTEXT, "num_predict": 300 }
         });
         if let Some(t) = tools {
             body["tools"] = t.clone();

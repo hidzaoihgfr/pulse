@@ -638,7 +638,7 @@ where
                 continue;
             }
             // « Ma sœur ouvre un restaurant » n'est pas un rendez-vous à noter.
-            let told = memory::notice(question).is_some() && !command::wants_action(question);
+            let told = command::tells(question) || (memory::notice(question).is_some() && !command::wants_action(question));
             if let Some(c) = reply.calls.iter().find(|c| c.name == ACT).filter(|_| known.is_empty() && calls.is_empty() && !kept && !told) {
                 match command::from_fields(&c.args, question, Local::now().date_naive()) {
                     Some(r) => return Err(Failure::Order(Some(r))),
@@ -830,7 +830,7 @@ async fn answer(app: &AppHandle, question: &str, out: &Aloud) -> AppResult<(Answ
     let known = match outside::city_given(app, &st.outside, question).await {
         Some(c) => vec![c],
         // « Ma sœur vient d'ouvrir un restaurant » ne parle pas de vos dépenses au restaurant.
-        None if memory::notice(question).is_some() => vec![],
+        None if memory::notice(question).is_some() || command::tells(question) => vec![],
         None => intent::guess(question, game.as_deref(), &last, Local::now().date_naive()),
     };
 
@@ -1835,7 +1835,7 @@ mod tests {
         println!("consignes lues en {:.0} s", t.elapsed().as_secs_f32());
         let mut long = vec![];
         for q in list.iter().filter(|q| only.is_empty() || only.split('|').any(|o| q.contains(o))) {
-            let known = if memory::notice(q).is_some() { vec![] } else { intent::guess(q, None, &[], now.date_naive()) };
+            let known = if memory::notice(q).is_some() || command::tells(q) { vec![] } else { intent::guess(q, None, &[], now.date_naive()) };
             let t = Instant::now();
             let first = std::sync::OnceLock::new();
             let subject = Subject { system: system_prompt("Léa", ABOUT), functions: functions(false, true), now: moment(now), turns: &[], question: q, known: &known, first: !known.is_empty() };

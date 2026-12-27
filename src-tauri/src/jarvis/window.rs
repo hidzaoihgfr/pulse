@@ -195,6 +195,40 @@ fn reveal(w: &WebviewWindow) {
     }
 }
 
+/// Barre écartée le temps d'un geste.
+static AWAY: AtomicBool = AtomicBool::new(false);
+
+/// Écarte la barre pendant que Jarvis agit dans une autre application : posée par-dessus, c'est elle qui recevrait
+/// ses clics. Elle revient ensuite, sans prendre la main, sauf si on l'a fermée entre-temps.
+pub struct Aside(Option<WebviewWindow>);
+
+pub fn aside(app: &AppHandle) -> Aside {
+    // Active, on est en train d'y écrire : elle reste.
+    let w = app.get_webview_window(LABEL).filter(|w| w.is_visible().unwrap_or(false) && !is_active(w));
+    if let Some(w) = &w {
+        AWAY.store(true, Ordering::Relaxed);
+        WANTED.store(true, Ordering::Relaxed);
+        #[cfg(windows)]
+        if let Ok(h) = w.hwnd() {
+            crate::desktop::hide_window(h.0 as isize);
+        }
+        #[cfg(not(windows))]
+        let _ = w.hide();
+    }
+    Aside(w)
+}
+
+impl Drop for Aside {
+    fn drop(&mut self) {
+        if let Some(w) = self.0.take() {
+            AWAY.store(false, Ordering::Relaxed);
+            if WANTED.load(Ordering::Relaxed) {
+                reveal(&w);
+            }
+        }
+    }
+}
+
 /// Fin de l'appel : la prochaine ouverture reprend sa place habituelle.
 pub fn undock() {
     *ANCHOR.lock() = None;
@@ -242,7 +276,7 @@ pub fn resize(app: &AppHandle, height: f64, pill: bool) {
         TUCKED.store(pill, Ordering::Relaxed);
         fit(&w, if pill { PILL } else { LogicalSize::new(WIDTH, height.clamp(MIN_HEIGHT, MAX_HEIGHT)) });
         let hidden = !w.is_visible().unwrap_or(true);
-        if hidden && ((pill && super::voice::in_call(app) && !games::is_playing(app)) || WANTED.load(Ordering::Relaxed)) {
+        if hidden && !AWAY.load(Ordering::Relaxed) && ((pill && super::voice::in_call(app) && !games::is_playing(app)) || WANTED.load(Ordering::Relaxed)) {
             reveal(&w);
         }
     }

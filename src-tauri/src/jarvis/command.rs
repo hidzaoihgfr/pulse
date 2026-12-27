@@ -973,6 +973,15 @@ pub fn meant(text: &str, today: NaiveDate) -> Option<Request> {
     parse(phrase, today).pop()
 }
 
+/// On lui raconte quelque chose : ni une question, ni un ordre. « On a mangé une raclette » ne parle pas du budget.
+pub fn tells(q: &str) -> bool {
+    re!(STORY, r"^(?:jarvis |ok |bon |alors |au fait |tiens )*(?:on a |on est |j ai |je viens (?:de |d )|je suis (?:alle|allee|parti|partie|tombe|tombee|rentre|rentree) |nous avons |(?:mon|ma|mes) \w+ (?:a |ont |vient (?:de |d )|viennent (?:de |d )))");
+    re!(ASKS, r"\b(?:combien|quoi|quand|quel|quels|quelle|quelles|comment|pourquoi|est-ce|messages?|rendez-vous|rdv|prevu|depens\w*|gagne|vendu|ventes?|commandes?|budgets?|euros?|joue)\b|\d");
+    let p: String = norm(q).chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { ' ' }).collect();
+    let p = p.split_whitespace().collect::<Vec<_>>().join(" ");
+    !q.contains(['?', '€']) && STORY.is_match(&p) && !ASKS.is_match(&p) && !wants_action(q)
+}
+
 /// L'IA parle-t-elle du temps qu'il fait ? Sans avoir consulté la météo, elle l'invente.
 pub fn forecasts(text: &str) -> bool {
     re!(SKY, r"\b(?:il (?:pleut|pleuvra|neige|neigera|fait (?:beau|doux|chaud|froid|gris|frais)|fera (?:beau|doux|chaud|froid|gris|frais|\d+))|pluie|averses?|soleil|ensoleille|nuageux|couvert|humide|temps est|temps sera|meteo)\b");
@@ -981,7 +990,7 @@ pub fn forecasts(text: &str) -> bool {
 
 /// L'IA annonce-t-elle une action ? Écrire « Je monte le volume » ne monte rien : seule la fonction agit.
 pub fn boasts(text: &str) -> bool {
-    re!(DOES, r"\bje passe (?:en|au) (?:mode|theme)\b|\bje (?:vous |l |le |la |les |t )*(?:mets|monte|leve|baisse|coupe|lance|relance|ouvre|ferme|ajoute|supprime|efface|envoie|active|desactive|eteins|allume|regle|programme|reserve|commande|appelle|augmente|diminue|remets|rallume|enregistre)\b|\bj ai (?:mis|monte|leve|baisse|coupe|lance|relance|ouvert|ferme|ajoute|supprime|efface|envoye|active|desactive|eteint|allume|regle|programme|reserve|commande|augmente|diminue|remis|rallume|enregistre)\b|\bc est fait\b|^(?:le |la |les )?(?:theme|volume|musique|son|notifications?|mode)\b.{0,20}\b(?:coupe|active|desactive|mis|monte|baisse|change|regle|lance|arrete|passe)(?:e|s|es)?\b");
+    re!(DOES, r"\bje passe (?:en|au) (?:mode|theme)\b|\bje (?:change|corrige|m en occupe)\b|\bje (?:vous |l |le |la |les |t )*(?:mets|monte|leve|baisse|coupe|lance|relance|ouvre|ferme|ajoute|supprime|efface|envoie|active|desactive|eteins|allume|regle|programme|reserve|commande|appelle|augmente|diminue|remets|rallume|enregistre)\b|\bj ai (?:mis|monte|leve|baisse|coupe|lance|relance|ouvert|ferme|ajoute|supprime|efface|envoye|active|desactive|eteint|allume|regle|programme|reserve|commande|augmente|diminue|remis|rallume|enregistre)\b|\bc est fait\b|^(?:le |la |les )?(?:theme|volume|musique|son|notifications?|mode)\b.{0,20}\b(?:coupe|active|desactive|mis|monte|baisse|change|regle|lance|arrete|passe)(?:e|s|es)?\b");
     let t: String = norm(text).chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
     DOES.is_match(&t.split_whitespace().collect::<Vec<_>>().join(" "))
 }
@@ -1081,6 +1090,16 @@ mod tests {
     }
     fn t(text: &str) -> Target {
         Target { text: text.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn knows_a_story_from_a_question() {
+        for q in ["On a mangé une raclette chez mes parents.", "Je viens de finir ma série, elle était dingue.", "Ma sœur vient d'ouvrir un restaurant à Nantes.", "J'ai croisé un vieux copain au restaurant"] {
+            assert!(tells(q), "{q}");
+        }
+        for q in ["J'ai quoi demain", "J'ai des messages", "On a dépensé 12 € au restaurant", "J'ai dépensé combien en restaurants", "Et en restaurants", "J'ai mangé au resto pour 14 euros", "Dépenses en restaurants ce mois-ci", "Quand est-ce que j'ai joué"] {
+            assert!(!tells(q), "{q}");
+        }
     }
 
     #[test]
