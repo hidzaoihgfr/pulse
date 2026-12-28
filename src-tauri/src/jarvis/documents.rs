@@ -510,7 +510,8 @@ fn mark(app: &AppHandle, list: &[Passage]) {
 }
 
 /// Réponse à une question sur les documents. `None` : il n'y a rien à lire, et la phrase parlait peut-être d'autre chose.
-pub async fn answer(app: &AppHandle, question: &str, ask: Ask) -> AppResult<Option<Answer>> {
+/// `data` : Pulse a aussi des chiffres là-dessus.
+pub async fn answer(app: &AppHandle, question: &str, ask: Ask, data: bool) -> AppResult<Option<Answer>> {
     let say = |text: String| Answer { text, by: "pulse", private: true, ..Default::default() };
     let st = library(app);
     let dropped = has_dropped(app);
@@ -553,8 +554,9 @@ pub async fn answer(app: &AppHandle, question: &str, ask: Ask) -> AppResult<Opti
         Some(n) => format!("Je ne trouve pas ça dans « {n} »."),
         None => phrases::pick(phrases::NOWHERE).into(),
     };
-    if f.list.is_empty() {
-        return Ok(Some(say(none())));
+    let elsewhere = data && !is_explicit(question);
+    if f.list.is_empty() || (elsewhere && f.list[0].cover < 0.45) {
+        return Ok(if elsewhere { None } else { Some(say(none())) });
     }
     let best = f.list[0].clone();
     let plain = |why: Option<String>| {
@@ -586,6 +588,7 @@ pub async fn answer(app: &AppHandle, question: &str, ask: Ask) -> AppResult<Opti
             about.extend(terms(&text));
             Answer { by: "ai", quotes: vec![quote(app, p, &about)], note: f.note.clone(), ..say(text) }
         }
+        Reading::Nothing if elsewhere => return Ok(None),
         Reading::Nothing => Answer { suggest: false, note: f.note.clone(), ..say(none()) },
         // Un nombre absent du document : son texte vaut mieux qu'une réponse douteuse.
         Reading::Unsure(i) => {

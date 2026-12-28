@@ -872,11 +872,15 @@ async fn answer(app: &AppHandle, question: &str, out: &Aloud) -> AppResult<(Answ
     let st = app.state::<JarvisState>();
     let game = games::active(app).map(|g| g.name);
     st.outside.listen(question);
-    let (last, turns) = {
+    // Après un document ou un regard sur l'écran, la suite peut en reprendre le contenu : elle reste privée elle aussi.
+    // Les échanges privés plus anciens ne sont pas relus.
+    let (last, turns, private) = {
         let t = st.turns.lock();
         let from = t.len().saturating_sub(REMEMBERED_TURNS);
-        (t.last().map(|t| t.calls.clone()).unwrap_or_default(), t[from..].iter().map(|t| (t.question.clone(), t.answer.clone(), t.blocks.iter().map(Block::to_text).collect::<String>())).collect::<Vec<_>>())
+        let end = t.len().saturating_sub(1);
+        (t.last().map(|t| t.calls.clone()).unwrap_or_default(), t[from..].iter().enumerate().filter(|(i, t)| !t.private || from + i == end).map(|(_, t)| t).map(|t| (t.question.clone(), t.answer.clone(), t.blocks.iter().map(Block::to_text).collect::<String>())).collect::<Vec<_>>(), t.last().is_some_and(|t| t.private))
     };
+    let quiet = private && !documents::config(&app.state::<Db>()).aloud;
     let known = match outside::city_given(app, &st.outside, question).await {
         Some(c) => vec![c],
         // « Ma sœur vient d'ouvrir un restaurant » ne parle pas de vos dépenses au restaurant.
@@ -918,7 +922,7 @@ async fn answer(app: &AppHandle, question: &str, out: &Aloud) -> AppResult<(Answ
             *st.warmed.lock() = Some(model.name.clone());
             let (system, functions) = briefing(app);
             let subject = Subject { system, functions, now: moment(Local::now()), turns: &turns, question, known: &known, first: !known.is_empty() };
-            let result = think(&st.ollama, &model, subject, |c| consult(app, c), &|t| out.say(t), &|kind| {
+            let result = think(&st.ollama, &model, subject, |c| consult(app, c), &|t| if !quiet { out.say(t) }, &|kind| {
                 keep(app, memory::Kind::named(kind), question, "entendu");
             })
             .await;
@@ -926,10 +930,10 @@ async fn answer(app: &AppHandle, question: &str, out: &Aloud) -> AppResult<(Answ
                 Err(Failure::Order(None)) => return Ok((Answer { text: phrases::pick(phrases::LOST).into(), by: "pulse", lost: true, ..Default::default() }, vec![])),
                 Err(Failure::Order(Some(r))) => return Ok((carry_out(app, vec![r]).await?, vec![])),
                 Err(Failure::Papers) => {
-                    let a = documents::answer(app, question, documents::Ask::About).await?;
+                    let a = documents::answer(app, question, documents::Ask::About, false).await?;
                     return Ok((a.unwrap_or_else(|| Answer { text: phrases::pick(phrases::UNSURE).into(), by: "pulse", ..Default::default() }), vec![]));
                 }
-                Ok(t) => return Ok((Answer { text: t.text, by: "ai", suggest: unanswered(&t.blocks), sources: sources(&t.blocks), blocks: t.blocks, ..Default::default() }, t.calls)),
+                Ok(t) => return Ok((Answer { text: t.text, by: "ai", private, suggest: unanswered(&t.blocks), sources: sources(&t.blocks), blocks: t.blocks, ..Default::default() }, t.calls)),
                 Err(Failure::Unverified { calls, blocks }) if !blocks.is_empty() => {
                     return Ok((Answer { text: plain_answer(&blocks), by: "pulse", sources: sources(&blocks), blocks, suggest: true, ..Default::default() }, calls));
                 }
@@ -1149,7 +1153,9 @@ async fn act(app: &AppHandle, question: &str) -> AppResult<Option<Answer>> {
         // Un fichier est posé, mais « j'ai quoi demain ? » parle de l'agenda, et « monte le son » reste un ordre.
         let elsewhere = clear.is_none() && (!command::parse(question, today).is_empty() || (!intent::guess(question, None, &[], today).is_empty() && !documents::covers(app, question)));
         if !elsewhere {
-            if let Some(a) = documents::answer(app, question, ask).await? {
+            // « Dans mon relevé, combien en restaurants ? » : s'il n'en trouve rien, ses autres données répondront.
+            let data = !posed && !intent::guess(question, None, &[], today).is_empty();
+            if let Some(a) = documents::answer(app, question, ask, data).await? {
                 return Ok(Some(a));
             }
         }
@@ -1389,7 +1395,7 @@ pub async fn jarvis_claude_draft(app: AppHandle, question: String) -> AppResult<
             Some(i) => i.checked_sub(1),
             None => t.len().checked_sub(1),
         };
-        (i.map(|i| t[i].blocks.clone()), t.last().map(|t| t.calls.clone()).unwrap_or_default(), before.map(|i| (t[i].question.clone(), t[i].answer.clone())))
+        (i.map(|i| t[i].blocks.clone()), t.last().map(|t| t.calls.clone()).unwrap_or_default(), before.filter(|i| !t[*i].private).map(|i| (t[i].question.clone(), t[i].answer.clone())))
     };
     // Les données déjà consultées pour cette question, sinon celles que Pulse devine.
     let blocks = match same {
