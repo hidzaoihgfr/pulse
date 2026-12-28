@@ -1,9 +1,9 @@
-import { Activity, ArrowUp, AudioLines, Brain, ChevronDown, ExternalLink, Eraser, Mic, Phone, Sparkles, Square, TriangleAlert, Volume2, VolumeX, X } from "lucide-react";
+import { Activity, ArrowUp, AudioLines, Brain, ChevronDown, ExternalLink, Eraser, FileText, Mic, Monitor, Paperclip, Phone, Sparkles, Square, TriangleAlert, Volume2, VolumeX, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { errorMessage, invoke, listen, openExternal } from "../lib/ipc";
 import { useApp } from "../lib/store";
-import type { ClaudeDraft, JarvisAnswer, JarvisBlock, JarvisNotice, MemoryFact } from "../lib/types";
+import type { ClaudeDraft, DroppedFile, JarvisAnswer, JarvisBlock, JarvisNotice, JarvisQuote, MemoryFact } from "../lib/types";
 import { ActionCards, UndoButton } from "./Actions";
 import { CallControls, CallPill, type CallState } from "./CallPill";
 import { Consent, type Choice } from "./Consent";
@@ -25,7 +25,9 @@ const IDEAS = ["L'actu de mes stats", "Combien en restaurants ce mois-ci ?", "Qu
 const GAME_IDEAS = ["Derniers buffs et nerfs", "État du PC", "L'actu de mes stats"];
 
 /** Blocs personnels écrits par Pulse : montrés d'emblée, jamais proposés à Claude. */
-const PRIVATE = ["Messages non lus", "Ce que je sais de vous"];
+const PRIVATE = ["Messages non lus", "Ce que je sais de vous", "Mails importants", "Documents lus"];
+const FILE_IDEAS = ["Résume-le", "Les points importants ?"];
+const IMAGE_IDEAS = ["Qu'est-ce que c'est ?", "Lis ce qui est écrit"];
 
 function Data({ block }: { block: JarvisBlock }) {
   return (
@@ -49,9 +51,23 @@ function Data({ block }: { block: JarvisBlock }) {
       {block.excerpt && <pre>{block.excerpt}</pre>}
       {block.link && (
         <button className="btn ghost sm" onClick={() => openExternal(block.link!).catch(() => {})}>
-          <ExternalLink size={13} /> Lire sur Steam
+          <ExternalLink size={13} /> {block.title === "Mails importants" ? "Ouvrir Gmail" : "Lire sur Steam"}
         </button>
       )}
+    </div>
+  );
+}
+
+/** Le passage du document, mot pour mot : il se vérifie d'un clic. */
+function Quoted({ q }: { q: JarvisQuote }) {
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="jv-quote">
+      {q.text && <blockquote>{q.text}</blockquote>}
+      <button type="button" className="btn ghost sm" onClick={() => invoke("documents_open", { id: q.id, page: q.page }).then(() => setError(null)).catch((e) => setError(errorMessage(e)))} title="Ouvrir le document">
+        <FileText size={12} /> <span className="ellipsis">{q.name}</span>{q.pages > 1 && q.text && <span className="num" style={{ flexShrink: 0 }}>page {q.page}</span>}
+      </button>
+      {error && <div className="jv-error">{error}</div>}
     </div>
   );
 }
@@ -68,7 +84,7 @@ function Kept({ fact }: { fact: MemoryFact }) {
   );
 }
 
-function Reply({ x, last, onClaude, onConfirm, onDrop, onUndo }: { x: Exchange; last: boolean; onClaude?: () => void; onConfirm: (id?: string) => void; onDrop: () => void; onUndo: () => void }) {
+function Reply({ x, last, onClaude, onAsk, onConfirm, onDrop, onUndo }: { x: Exchange; last: boolean; onClaude?: () => void; onAsk: (q: string) => void; onConfirm: (id?: string) => void; onDrop: () => void; onUndo: () => void }) {
   const a = x.answer;
   // Sans IA pour les résumer, les notes d'un jeu sont la réponse : elles s'affichent d'emblée.
   const [open, setOpen] = useState(() => !!a && last && a.by === "pulse" && a.blocks.some((b) => b.excerpt || PRIVATE.includes(b.title)));
@@ -77,6 +93,12 @@ function Reply({ x, last, onClaude, onConfirm, onDrop, onUndo }: { x: Exchange; 
   return (
     <div className="jv-answer">
       {a.text.split("\n").filter(Boolean).map((p, i) => <p key={i}>{p}</p>)}
+      {a.quotes?.map((q) => <Quoted key={`${q.id}-${q.page}`} q={q} />)}
+      {a.offer && last && (
+        <div style={{ marginTop: 8 }}>
+          <button type="button" className="btn sm primary" onClick={() => onAsk(a.offer!)}><Monitor size={13} /> Regarder mon écran</button>
+        </div>
+      )}
       {a.sources.length > 0 && (
         <div className="jv-links">
           {a.sources.map((s) => (
@@ -121,7 +143,7 @@ function Reply({ x, last, onClaude, onConfirm, onDrop, onUndo }: { x: Exchange; 
 }
 
 /** Réponse à un ordre, et non à une question : Claude n'a rien à y ajouter. Les messages reçus ne le regardent pas. */
-const isAction = (a?: JarvisAnswer) => !!a && a.by === "pulse" && !a.suggest && (a.blocks.length === 0 || PRIVATE.includes(a.blocks[0].title));
+const isAction = (a?: JarvisAnswer) => !!a && (!!a.private || !!a.offer) || !!a && a.by === "pulse" && !a.suggest && (a.blocks.length === 0 || PRIVATE.includes(a.blocks[0].title));
 
 /** Barres qui suivent le niveau du micro. */
 function Meter({ level }: { level: number }) {
@@ -168,6 +190,9 @@ export function Bar() {
   const inCall = useRef(false);
   inCall.current = !!call;
   const [hovered, setHovered] = useState(false);
+  /** Fichier posé sur la barre, et fichier qui passe au-dessus. */
+  const [file, setFile] = useState<DroppedFile | null>(null);
+  const [drag, setDrag] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -198,7 +223,7 @@ export function Bar() {
     invoke<JarvisNotice | null>("jarvis_notice")
       .then((n) => {
         if (!n) return;
-        const answer: JarvisAnswer = { text: n.text, blocks: n.blocks, by: "pulse", note: null, suggest: false, sources: [], cost: null, actions: [], exclusive: false, undo: null };
+        const answer: JarvisAnswer = { text: n.text, aloud: n.aloud, blocks: n.blocks, by: "pulse", note: null, suggest: false, sources: [], cost: null, actions: [], exclusive: false, undo: null };
         setPill(false);
         setTalk((t) => [...t.slice(-5), { id: nextId.current++, question: "", answer, notice: true }]);
       })
@@ -210,6 +235,7 @@ export function Bar() {
     take();
     hear();
     invoke<CallState | null>("voice_call_state").then(setCall).catch(() => {});
+    invoke<DroppedFile | null>("documents_dropped").then(setFile).catch(() => {});
     const offs = [
       listen<{ call: CallState | null; error: string | null }>("voice://call", ({ call, error }) => {
         setCall(call);
@@ -225,6 +251,11 @@ export function Bar() {
       }),
       listen<boolean>("voice://follow", setFollow),
       listen("jarvis://notice", hear),
+      listen<DroppedFile | null>("jarvis://document", (f) => {
+        setFile(f);
+        if (f) setPill(false);
+      }),
+      listen<boolean>("jarvis://drag", setDrag),
       listen("jarvis://tuck", () => {
         flushSync(() => setPill(true));
         invoke("jarvis_resize", { height: 0, pill: true }).catch(() => {});
@@ -411,10 +442,10 @@ export function Bar() {
   // Affichée pour la voix, donc sans la main : la barre se retire seule une fois l'échange fini.
   useEffect(() => {
     // En appel, il écoute sans arrêt : seule sa voix retient la barre.
-    if (busy || pending || cards || hovered || small || follow || (call ? voice.state === "speaking" : voice.state !== "idle" && voice.state !== "error")) return;
+    if (busy || pending || cards || hovered || small || follow || drag || file?.pages === 0 || (call ? voice.state === "speaking" : voice.state !== "idle" && voice.state !== "error")) return;
     const id = window.setTimeout(() => invoke("jarvis_rest").catch(() => {}), call ? TUCK_AFTER : talk.at(-1)?.notice ? 45_000 : 12_000);
     return () => window.clearTimeout(id);
-  }, [busy, pending, cards, hovered, voice.state, talk, small, follow, !!call]);
+  }, [busy, pending, cards, hovered, voice.state, talk, small, follow, drag, file, !!call]);
 
   const startCall = async () => {
     setVoice({ state: "idle", level: 0 });
@@ -470,7 +501,8 @@ export function Bar() {
 
   return (
     <div className="jv-wrap" onMouseMove={(e) => (e.movementX || e.movementY) && setHovered(true)} onMouseLeave={() => setHovered(false)}>
-      <div className="jv" ref={panel}>
+      <div className={`jv ${drag ? "drop" : ""}`} ref={panel}>
+        {drag && <div className="jv-drop"><FileText size={18} /> Déposez, je le lis</div>}
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -491,6 +523,11 @@ export function Bar() {
             autoComplete="off"
           />
           {meter}
+          {!busy && !listening && !speaking && !call && (
+            <button type="button" className="btn ghost sm icon-btn" onClick={() => invoke("documents_pick").catch((e) => setVoice({ state: "error", level: 0, text: errorMessage(e) }))} aria-label="Donner un document" title="Donner un document, ou déposez-le ici">
+              <Paperclip size={15} />
+            </button>
+          )}
           {speaking && (
             <button type="button" className="btn sm" onClick={hush} title="Échap">
               <VolumeX size={14} /> Couper la voix
@@ -524,9 +561,18 @@ export function Bar() {
 
         {voice.text && <div className="jv-heard">{voice.text}</div>}
 
+        {file && (
+          <div className={`jv-file ${file.error ? "bad" : ""}`}>
+            <FileText size={14} />
+            <span className="ellipsis">{file.name}</span>
+            <span className="faint num">{file.error ?? (file.pages === 0 ? "je lis…" : file.picture ? "image" : `${file.pages} page${file.pages > 1 ? "s" : ""}${file.scanned ? ", scanné" : ""}`)}</span>
+            <button type="button" className="btn ghost sm icon-btn" onClick={() => { setFile(null); invoke("documents_leave").catch(() => {}); input.current?.focus(); }} aria-label="Retirer le document" title="Retirer"><X size={13} /></button>
+          </div>
+        )}
+
         {talk.length === 0 && !busy && !listening && (
           <div className="jv-ideas">
-            {(game ? GAME_IDEAS : IDEAS).map((i) => (
+            {(file && file.pages > 0 ? (file.picture ? IMAGE_IDEAS : FILE_IDEAS) : game ? GAME_IDEAS : IDEAS).map((i) => (
               <button key={i} className="btn ghost sm" onClick={() => ask(i)}>
                 {i}
               </button>
@@ -544,6 +590,7 @@ export function Bar() {
                     key={x.answer?.by}
                     x={x}
                     last={i === talk.length - 1}
+                    onAsk={(q) => ask(q)}
                     onConfirm={(id) => confirm(x, id)}
                     onDrop={dropCards}
                     onUndo={() => undo(x)}
@@ -552,7 +599,7 @@ export function Bar() {
                 )}
                 {x.notice && i === talk.length - 1 && !speaking && !busy && (
                   <div className="row" style={{ gap: 8, marginTop: 8 }}>
-                    <button type="button" className="btn sm" onClick={() => say(x.answer?.text ?? "")}><Volume2 size={13} /> Écouter</button>
+                    <button type="button" className="btn sm" onClick={() => say(x.answer?.aloud ?? x.answer?.text ?? "")}><Volume2 size={13} /> Écouter</button>
                     <button type="button" className="btn ghost sm" onClick={close}>Merci</button>
                   </div>
                 )}

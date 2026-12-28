@@ -10,6 +10,8 @@ import { VoiceSettings } from "../components/VoiceSettings";
 import { MemorySettings } from "../components/MemorySettings";
 import { ModesSettings } from "../components/ModesSettings";
 import { DiscordConnect } from "../components/Discord";
+import { DocumentsSettings } from "../components/DocumentsSettings";
+import { GmailConnect } from "../components/Gmail";
 import { CardTitle, Confirm, Glass, Pending, Range, Seg, Switch } from "../components/ui";
 import { notify, useShopifyStatus } from "../hooks/data";
 import { errorMessage, invoke, isTauri, pickFile, pickSavePath } from "../lib/ipc";
@@ -261,6 +263,7 @@ export default function Settings() {
         {tab === "voice" && <VoiceSettings />}
         {tab === "modes" && <ModesSettings />}
         {tab === "memory" && <MemorySettings />}
+        {tab === "documents" && <DocumentsSettings />}
         {tab === "links" && (
           <>
             <Glass>
@@ -268,6 +271,10 @@ export default function Settings() {
               <div style={{ padding: "0.75rem 0", borderBottom: "1px solid var(--line)" }}>
                 <div style={{ fontWeight: 550, fontSize: "0.9rem", marginBottom: 8 }}>Discord</div>
                 <DiscordConnect />
+              </div>
+              <div style={{ padding: "0.75rem 0", borderBottom: "1px solid var(--line)" }}>
+                <div style={{ fontWeight: 550, fontSize: "0.9rem", marginBottom: 8 }}>Gmail</div>
+                <GmailConnect />
               </div>
               <Row label="Shopify" hint={shop.data?.connected ? `${shop.data.config?.shopName ?? ""} · ${shop.data.config?.shopDomain} · scopes : ${shop.data.config?.scopes.join(", ") || "—"}` : "Statistiques de votre boutique"}>
                 {shop.data?.connected ? (

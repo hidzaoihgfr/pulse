@@ -10,6 +10,7 @@ interface Config {
   morning: boolean;
   heat: boolean;
   disk: boolean;
+  mails: boolean;
 }
 
 /** Ce que Jarvis dit de lui-même. Le premier interrupteur coupe tout. */
@@ -17,9 +18,11 @@ export function Initiatives() {
   const { fail } = useApp();
   const [c, setC] = useState<Config | null>(null);
   const [busy, setBusy] = useState(false);
+  const [gmail, setGmail] = useState(false);
   const load = useCallback(() => invoke<Config | null>("initiatives_config").then((r) => r && setC(r)).catch(() => {}), []);
   useEffect(() => {
     load();
+    invoke<{ linked: boolean } | null>("mails_state").then((r) => setGmail(!!r?.linked)).catch(() => {});
     const off = listen<string>("jarvis://changed", (t) => t === "initiatives" && load());
     return () => void off.then((f) => f());
   }, [load]);
@@ -43,6 +46,11 @@ export function Initiatives() {
               <Switch on={c.morning} onChange={(morning) => change({ morning })} label="Le point du matin" />
             </div>
           </Row>
+          {c.morning && (
+            <Row label="Avec mes mails importants" hint={gmail ? "L'expéditeur et l'objet, seulement affichés" : "Reliez d'abord Gmail dans Connexions"}>
+              <Switch on={c.mails && gmail} onChange={(mails) => gmail && change({ mails })} label="Avec mes mails importants" />
+            </Row>
+          )}
           <Row label="Si la carte graphique chauffe" hint="Au-dessus de 85 °C sans jouer, ou après une partie où elle a dépassé 90 °C">
             <Switch on={c.heat} onChange={(heat) => change({ heat })} label="Si la carte graphique chauffe" />
           </Row>

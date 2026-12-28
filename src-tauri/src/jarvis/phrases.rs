@@ -17,6 +17,13 @@ pub const FINE: List = &["Très bien, merci. Et vous ?", "Impeccable. Et vous ?"
 pub const REFUSED: List = &["D'accord, je ne touche à rien.", "Très bien, on laisse.", "Comme vous voulez, j'arrête là."];
 pub const LOST: List = &["Ça, je ne sais pas encore le faire.", "Là, je ne sais pas faire.", "Ça, c'est encore trop pour moi."];
 pub const UNSURE: List = &["Là, je n'ai pas l'info, et je préfère ne rien inventer.", "Je n'ai rien de sûr là-dessus.", "Honnêtement, je ne sais pas."];
+/// Rien dans les documents.
+pub const NOWHERE: List = &["Je ne trouve pas ça dans vos documents.", "Vos documents n'en parlent pas, ou je ne l'ai pas vu.", "J'ai cherché, rien là-dessus dans vos documents."];
+pub const MAY_I_LOOK: List = &["Je regarde votre écran ?", "Vous voulez que je regarde l'écran ?", "Je peux regarder votre écran, si vous voulez."];
+/// Le document parle à sa place.
+pub const EXCERPT: List = &["Voici ce que dit le document.", "Le passage qui en parle est juste là.", "C'est écrit ici."];
+/// À la voix, quand la réponse est privée et que la lecture est coupée.
+pub const SHOWN: List = &["C'est à l'écran.", "Regardez, c'est affiché.", "Je vous l'ai mis à l'écran."];
 pub const CANCELLED: List = &["C'est annulé.", "Voilà, comme avant.", "Oublié, tout est comme avant."];
 pub const LISTENING: &str = "Je vous écoute.";
 pub const TIRED: List = &["Alors on lève le pied. Je m'occupe du reste.", "Une bonne nuit, et on n'en parle plus.", "Allez-y doucement, rien ne presse."];

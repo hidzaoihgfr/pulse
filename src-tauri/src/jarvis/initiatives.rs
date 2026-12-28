@@ -3,7 +3,7 @@
 //! film, et un seul interrupteur coupe tout.
 use super::facts::{gigabytes, Block};
 use super::intent::Call;
-use super::{memory, outside, phrases, tools, window, JarvisState};
+use super::{documents, mails, memory, outside, phrases, tools, window, JarvisState};
 use crate::{db::Db, desktop, error::AppResult, finance::norm, games, pc, settings, system};
 use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike};
 use serde::{Deserialize, Serialize};
@@ -33,11 +33,13 @@ pub struct Config {
     pub morning: bool,
     pub heat: bool,
     pub disk: bool,
+    /// Les mails importants dans le point du matin, si une boîte est reliée.
+    pub mails: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { enabled: true, morning: true, heat: true, disk: true }
+        Config { enabled: true, morning: true, heat: true, disk: true, mails: true }
     }
 }
 
@@ -81,6 +83,8 @@ pub struct Notice {
     pub kind: &'static str,
     pub text: String,
     pub blocks: Vec<Block>,
+    /// À dire à voix haute, si ce n'est pas le texte affiché.
+    pub aloud: Option<String>,
 }
 
 // ---------------- Le point du matin ----------------
@@ -101,6 +105,7 @@ pub async fn morning(app: &AppHandle) -> Notice {
     let db = app.state::<Db>();
     let name = super::user_name(&db);
     let hello = if now.hour() < 18 { "Bonjour" } else { "Bonsoir" };
+    let mut aloud = None;
     let mut said = vec![if name.trim().is_empty() { format!("{hello}.") } else { format!("{hello} {}.", name.trim()) }];
     let mut blocks = vec![];
     let sky = outside::config(&db);
@@ -118,6 +123,22 @@ pub async fn morning(app: &AppHandle) -> Notice {
             blocks.push(b);
         }
     }
+    if config(&db).mails {
+        // Gmail en panne ou lent : le point du matin se fait sans lui.
+        match tokio::time::timeout(Duration::from_secs(12), mails::news()).await {
+            Ok(Ok(Some(n))) if n.count > 0 => {
+                let (text, block) = mails::told(&n);
+                // Les noms et les objets restent écrits : seul le nombre est dit, sauf accord dans les réglages.
+                if documents::config(&db).aloud {
+                    aloud = Some((said.len(), mails::read_out(&n)));
+                }
+                said.push(text);
+                blocks.extend(block);
+            }
+            Ok(Err(e)) => log::warn!("mails : {e}"),
+            _ => {}
+        }
+    }
     let day = super::WEEK[now.weekday().num_days_from_monday() as usize];
     if let Some(h) = habits_of(&memory::list(&db).unwrap_or_default(), day).first() {
         said.push(format!("Et on est {day} : « {h} »."));
@@ -130,7 +151,12 @@ pub async fn morning(app: &AppHandle) -> Notice {
         });
         blocks.push(b);
     }
-    Notice { kind: "matin", text: said.join(" "), blocks }
+    let text = said.join(" ");
+    let aloud = aloud.map(|(i, t)| {
+        said[i] = t;
+        said.join(" ")
+    });
+    Notice { kind: "matin", text, blocks, aloud }
 }
 
 // ---------------- Alertes ----------------
@@ -150,7 +176,7 @@ fn hottest(s: &system::Snapshot) -> Option<f32> {
 
 fn disk_notice(name: &str, left: u64) -> Notice {
     let text = phrases::pick(&["Le disque {} est presque plein : il reste {n}.", "Il ne reste que {n} sur le disque {}.", "Attention, le disque {} se remplit : plus que {n}."]).replace("{n}", &gigabytes(left)).replace("{}", name);
-    Notice { kind: "disque", text, blocks: vec![] }
+    Notice { kind: "disque", text, ..Default::default() }
 }
 
 fn heat_notice(degrees: f64, game: Option<&str>) -> Notice {
@@ -159,7 +185,7 @@ fn heat_notice(degrees: f64, game: Option<&str>) -> Notice {
         Some(g) => format!("Pendant {g}, la carte graphique est montée à {d}. Un coup d'œil aux ventilateurs ne ferait pas de mal."),
         None => format!("Attention, la carte graphique est à {d} depuis quelques minutes, sans jeu ouvert."),
     };
-    Notice { kind: "chaleur", text, blocks: vec![] }
+    Notice { kind: "chaleur", text, ..Default::default() }
 }
 
 // ---------------- Boucle ----------------

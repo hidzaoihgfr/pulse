@@ -294,6 +294,12 @@ mod imp {
         }
     }
 
+    /// Bouton principal de la souris enfoncé, dans n'importe quelle fenêtre.
+    pub fn is_mouse_down() -> bool {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+        unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000 != 0 }
+    }
+
     /// Depuis combien de temps personne n'a touché ni clavier ni souris.
     pub fn idle() -> std::time::Duration {
         use windows::Win32::System::SystemInformation::GetTickCount;
@@ -346,6 +352,9 @@ mod stub {
     }
     pub fn idle() -> std::time::Duration {
         Default::default()
+    }
+    pub fn is_mouse_down() -> bool {
+        false
     }
     pub fn list_windows() -> Vec<Win> {
         vec![]

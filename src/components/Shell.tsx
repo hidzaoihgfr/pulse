@@ -1,5 +1,5 @@
 import { motion } from "framer-motion";
-import { Activity, ArrowLeft, Brain, Briefcase, CalendarDays, CloudDownload, Cpu, Database, Home, Info, Layers, LayoutGrid, Maximize2, MessagesSquare, Mic, Minimize2, Minus, Music2, Palette, Plug, Power, Settings, Wallet, X } from "lucide-react";
+import { Activity, ArrowLeft, Brain, Briefcase, CalendarDays, CloudDownload, Cpu, Database, FileText, Home, Info, Layers, LayoutGrid, Maximize2, MessagesSquare, Mic, Minimize2, Minus, Music2, Palette, Plug, Power, Settings, Wallet, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isTauri } from "../lib/ipc";
@@ -26,7 +26,8 @@ export const SETTINGS_TABS: Record<SettingsTab, { label: string; hint: string; i
   voice: { label: "Voix", hint: "Parler à Jarvis et l'entendre répondre", icon: Mic },
   modes: { label: "Modes", hint: "Plusieurs actions d'un coup : « mode jeu »", icon: Layers },
   memory: { label: "Mémoire", hint: "Ce que Jarvis sait de vous, à voir et à effacer", icon: Brain },
-  links: { label: "Connexions", hint: "Discord, Shopify, banque, Google Agenda et musique", icon: Plug },
+  documents: { label: "Documents et écran", hint: "Ce que Jarvis peut lire et regarder pour vous répondre", icon: FileText },
+  links: { label: "Connexions", hint: "Discord, Gmail, Shopify, banque, Google Agenda et musique", icon: Plug },
   system: { label: "Système", hint: "Démarrage, notifications et mode jeu", icon: Power },
   updates: { label: "Mises à jour", hint: "Version installée et installation automatique", icon: CloudDownload },
   data: { label: "Données", hint: "Sauvegarde, restauration et effacement", icon: Database },

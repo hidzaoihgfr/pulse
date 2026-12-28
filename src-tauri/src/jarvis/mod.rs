@@ -15,15 +15,20 @@ mod check;
 mod claude;
 mod command;
 pub mod discord;
+pub mod documents;
 mod facts;
 pub mod initiatives;
 mod intent;
+mod look;
+pub mod mails;
 pub mod memory;
 pub mod modes;
 mod neighbours;
 mod ollama;
 mod orders;
 pub mod outside;
+mod reader;
+mod sight;
 mod phrases;
 mod steam;
 mod tools;
@@ -78,6 +83,8 @@ struct Turn {
     answer: String,
     calls: Vec<Call>,
     blocks: Vec<Block>,
+    /// Vient d'un document ou de l'écran : ne se redit à voix haute qu'avec l'accord donné dans les réglages.
+    private: bool,
 }
 
 pub struct JarvisState {
@@ -104,6 +111,9 @@ pub struct JarvisState {
     mode: Mutex<Option<(String, Vec<actions::Undo>)>>,
     /// Mot de Jarvis à afficher dans sa barre.
     notice: Mutex<Option<initiatives::Notice>>,
+    documents: documents::Library,
+    /// Question pour laquelle il propose de regarder l'écran.
+    offer: Mutex<Option<String>>,
 }
 
 #[derive(Default)]
@@ -129,6 +139,8 @@ impl JarvisState {
             outside: Default::default(),
             mode: Mutex::new(None),
             notice: Mutex::new(None),
+            documents: Default::default(),
+            offer: Mutex::new(None),
         }
     }
 }
@@ -164,6 +176,17 @@ pub struct Answer {
     /// Politesse : elle n'entre pas dans le fil de la conversation.
     #[serde(skip)]
     pub chat: bool,
+    /// Vient des documents, de l'écran ou des mails : ni Claude, ni voix sans l'accord donné dans les réglages.
+    pub private: bool,
+    /// Extraits de documents, mot pour mot.
+    pub quotes: Vec<documents::Quote>,
+    /// Phrase à poser d'un clic pour qu'il regarde l'écran.
+    pub offer: Option<String>,
+}
+
+/// Ce lancement est-il celui d'un lecteur de document ? Il a alors déjà répondu.
+pub fn reads_for_pulse() -> bool {
+    reader::serve()
 }
 
 fn config(db: &Db) -> Config {
@@ -175,6 +198,7 @@ fn config(db: &Db) -> Config {
 pub fn start(app: &AppHandle) {
     voice::start(app);
     initiatives::start(app);
+    documents::start(app);
     let c = config(&app.state::<Db>());
     if c.enabled {
         let _ = apply_shortcut(app, Some(&c.shortcut));
@@ -203,6 +227,8 @@ fn on_open(app: &AppHandle) -> bool {
         st.turns.lock().clear();
         st.outside.forget();
         *st.plans.lock() = Pending::default();
+        *st.offer.lock() = None;
+        documents::forget(app);
     }
     if !games::is_playing(app) {
         // Le modèle se charge pendant que la question s'écrit.
@@ -374,8 +400,10 @@ const HANDOVER: &str = "renfort";
 const ACT: &str = "agir";
 /// Garder en mémoire ce que l'utilisateur vient de dire de lui.
 const KEEP: &str = "retenir";
+/// Chercher dans les documents de l'utilisateur.
+const PAPERS: &str = "documents";
 
-fn functions(handover: bool, learn: bool) -> Value {
+fn functions(handover: bool, learn: bool, papers: bool) -> Value {
     let mut schema = tools::schema();
     if let Some(list) = schema.as_array_mut() {
         let mut offer = |name: &str, description: &str, parameters: Value| list.push(json!({ "type": "function", "function": { "name": name, "description": description, "parameters": parameters } }));
@@ -385,6 +413,13 @@ fn functions(handover: bool, learn: bool) -> Value {
                 KEEP,
                 "Garde une phrase en mémoire. À appeler avant de répondre quand l'utilisateur t'apprend quelque chose de durable sur lui : un goût, un jeu, un projet, une habitude, un proche. Jamais pour une question, un ordre, ou quelque chose du moment.",
                 json!({ "type": "object", "properties": { "sorte": { "type": "string", "enum": ["vous", "gout", "jeu", "projet", "habitude"] } }, "required": ["sorte"] }),
+            );
+        }
+        if papers {
+            offer(
+                PAPERS,
+                "Cherche dans les documents personnels de l'utilisateur : contrats, bail, factures, garanties, notices, courriers, cours. À appeler quand la réponse s'y trouve sans doute.",
+                json!({ "type": "object", "properties": {}, "required": [] }),
             );
         }
         if handover {
@@ -405,7 +440,7 @@ fn user_name(db: &Db) -> String {
 /// Consignes et fonctions, identiques d'une question à l'autre : l'IA les lit une seule fois.
 fn briefing(app: &AppHandle) -> (String, Value) {
     let db = app.state::<Db>();
-    (system_prompt(&user_name(&db), &memory::about(&db)), functions(claude::ready(&db), memory::config(&db).learn))
+    (system_prompt(&user_name(&db), &memory::about(&db)), functions(claude::ready(&db), memory::config(&db).learn, documents::has_any(app)))
 }
 
 /// Pulse comprend-il cette phrase en entier, sans rien attendre de plus ? À la voix, il répond alors sans délai.
@@ -419,6 +454,14 @@ pub fn is_clear(text: &str) -> bool {
         return !command::wants_action(text) && !intent::guess(text, None, &[], today).is_empty();
     }
     asked.iter().all(command::Request::is_whole)
+}
+
+/// Lettre dans l'ancien codage de Windows, encore courant dans les fichiers texte et les mails.
+fn latin(b: u8) -> char {
+    const HIGH: [char; 32] = [
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
+    ];
+    if (0x80..0xA0).contains(&b) { HIGH[(b - 0x80) as usize] } else { b as char }
 }
 
 /// Retire ce que certains modèles ajoutent : réflexion, gras, titres.
@@ -513,6 +556,8 @@ enum Failure {
     Unverified { calls: Vec<Call>, blocks: Vec<Block> },
     /// C'était un ordre : Pulse s'en charge. `None` : aucun ordre connu ne correspond.
     Order(Option<command::Request>),
+    /// La réponse est sans doute dans ses documents.
+    Papers,
 }
 
 /// Ce qui est donné à l'IA locale.
@@ -646,6 +691,9 @@ where
                     None => {}
                 }
             }
+            if calls.is_empty() && known.is_empty() && reply.calls.iter().any(|c| c.name == PAPERS) {
+                return Err(Failure::Papers);
+            }
             if reply.calls.iter().any(|c| c.name == HANDOVER) {
                 // Pulse comprend la question : on essaie d'abord avec ses données.
                 if calls.is_empty() && !known.is_empty() {
@@ -665,6 +713,8 @@ where
                 }
                 kept = true;
                 "Retenu. Réagis maintenant en une phrase, sans dire que tu l'as noté.".to_string()
+            } else if name == PAPERS {
+                "Rien d'utile dans ses documents : réponds avec ce que tu as.".to_string()
             } else if name == ACT {
                 "Ce n'est pas un ordre : réponds simplement.".to_string()
             } else {
@@ -875,6 +925,10 @@ async fn answer(app: &AppHandle, question: &str, out: &Aloud) -> AppResult<(Answ
             match result {
                 Err(Failure::Order(None)) => return Ok((Answer { text: phrases::pick(phrases::LOST).into(), by: "pulse", lost: true, ..Default::default() }, vec![])),
                 Err(Failure::Order(Some(r))) => return Ok((carry_out(app, vec![r]).await?, vec![])),
+                Err(Failure::Papers) => {
+                    let a = documents::answer(app, question, documents::Ask::About).await?;
+                    return Ok((a.unwrap_or_else(|| Answer { text: phrases::pick(phrases::UNSURE).into(), by: "pulse", ..Default::default() }), vec![]));
+                }
                 Ok(t) => return Ok((Answer { text: t.text, by: "ai", suggest: unanswered(&t.blocks), sources: sources(&t.blocks), blocks: t.blocks, ..Default::default() }, t.calls)),
                 Err(Failure::Unverified { calls, blocks }) if !blocks.is_empty() => {
                     return Ok((Answer { text: plain_answer(&blocks), by: "pulse", sources: sources(&blocks), blocks, suggest: true, ..Default::default() }, calls));
@@ -946,7 +1000,9 @@ fn unanswered(blocks: &[Block]) -> bool {
     blocks.iter().any(|b| b.title.starts_with(steam::TITLE) && b.excerpt.is_none())
 }
 
-fn remember(st: &JarvisState, turn: Turn) {
+fn remember(st: &JarvisState, mut turn: Turn) {
+    // Les mails sont montrés, jamais relus par une IA.
+    turn.blocks.retain(|b| b.title != mails::TITLE);
     let mut turns = st.turns.lock();
     // La réponse de Claude remplace celle de l'IA locale à la même question.
     if turns.last().map(|t| t.question == turn.question).unwrap_or(false) {
@@ -1033,9 +1089,14 @@ async fn act(app: &AppHandle, question: &str) -> AppResult<Option<Answer>> {
             None => {}
         }
     }
+    // « Vous voulez que je regarde votre écran ? — Oui. »
+    let offered = st.offer.lock().take();
+    if let (Some(q), Some(yes)) = (offered, command::consent(question)) {
+        return Ok(Some(if yes { look::screen(app, &q, false).await? } else { say(phrases::pick(phrases::REFUSED).into()) }));
+    }
     if let Some(t) = command::small_talk(question) {
         // « Répète » reprend la dernière réponse, avec ses fiches s'il y en a.
-        let again = st.turns.lock().last().map(|t| t.answer.clone());
+        let (again, private) = st.turns.lock().last().map(|t| (Some(t.answer.clone()), t.private)).unwrap_or_default();
         let text = match t {
             command::Talk::Thanks => phrases::pick(phrases::THANKS).into(),
             command::Talk::Hello => phrases::hello(Local::now()).into(),
@@ -1053,6 +1114,7 @@ async fn act(app: &AppHandle, question: &str) -> AppResult<Option<Answer>> {
         };
         let mut a = Answer { chat: true, hang_up: t == command::Talk::Bye && voice::in_call(app), ..say(text) };
         if t == command::Talk::Repeat {
+            a.private = private;
             a.actions = waiting.plans.iter().map(|p| p.card.clone()).collect();
             a.exclusive = waiting.exclusive;
             *st.plans.lock() = waiting;
@@ -1070,6 +1132,31 @@ async fn act(app: &AppHandle, question: &str) -> AppResult<Option<Answer>> {
             b.line(name, t);
         }
         return Ok(Some(Answer { blocks: if b.lines.is_empty() { vec![] } else { vec![b] }, aloud, ..say(text) }));
+    }
+    // Mails : l'expéditeur et l'objet, montrés par Pulse, jamais transmis à une IA.
+    if mails::asks(question) {
+        return mails::answer(app).await.map(Some);
+    }
+    let today = Local::now().date_naive();
+    let look = look::asks(question);
+    if let Some(look::Ask::Now { whole }) = look {
+        return look::screen(app, question, whole).await.map(Some);
+    }
+    let clear = documents::asks(question, false, false);
+    let posed = documents::has_dropped(app);
+    let about = clear.clone().or_else(|| documents::asks(question, posed, documents::was_recent(app)));
+    if let Some(ask) = about {
+        // Un fichier est posé, mais « j'ai quoi demain ? » parle de l'agenda, et « monte le son » reste un ordre.
+        let elsewhere = clear.is_none() && (!command::parse(question, today).is_empty() || (!intent::guess(question, None, &[], today).is_empty() && !documents::covers(app, question)));
+        if !elsewhere {
+            if let Some(a) = documents::answer(app, question, ask).await? {
+                return Ok(Some(a));
+            }
+        }
+    }
+    if look == Some(look::Ask::Maybe) && documents::config(&db).screen {
+        *st.offer.lock() = Some(question.to_string());
+        return Ok(Some(Answer { offer: Some(format!("Regarde mon écran : {question}")), ..say(phrases::pick(phrases::MAY_I_LOOK).into()) }));
     }
     if let Some(name) = memory::names(question).and_then(|w| memory::name_of(&w, &memory::list(&db).unwrap_or_default())) {
         return Ok(Some(say(format!("{name}."))));
@@ -1123,7 +1210,7 @@ async fn carry_out(app: &AppHandle, asked: Vec<command::Request>) -> AppResult<A
     }
     if asked == [command::Request::Morning] {
         let n = initiatives::morning(app).await;
-        return Ok(Answer { blocks: n.blocks, ..say(n.text) });
+        return Ok(Answer { blocks: n.blocks, aloud: n.aloud, ..say(n.text) });
     }
     if let [command::Request::Call(start)] = asked[..] {
         return Ok(match (start, voice::in_call(app)) {
@@ -1246,18 +1333,22 @@ pub async fn jarvis_ask(app: AppHandle, question: String, spoken: Option<bool>) 
         voice::quiet(&app);
         return Ok(None);
     }
-    // Ce qu'on écrit à l'autre personne, et ce qu'elle écrit, n'entre pas dans la mémoire relue par l'IA.
-    let private = command::asks_messages(&question) || command::parse(&question, Local::now().date_naive()).iter().any(|r| matches!(r, command::Request::Tell { .. } | command::Request::Write { .. } | command::Request::Discord(orders::Discord::Write { .. })));
+    // Ce qu'on écrit à l'autre personne, ce qu'elle écrit, et les mails, n'entrent pas dans la mémoire relue par l'IA.
+    let secret = command::asks_messages(&question) || mails::asks(&question) || command::parse(&question, Local::now().date_naive()).iter().any(|r| matches!(r, command::Request::Tell { .. } | command::Request::Write { .. } | command::Request::Discord(orders::Discord::Write { .. })));
     let db = app.state::<Db>();
-    if !private && !answer.done && answer.actions.is_empty() && memory::config(&db).learn {
+    if !secret && !answer.private && !answer.done && answer.actions.is_empty() && memory::config(&db).learn {
         if let Some(kind) = memory::notice(&question) {
             answer.kept = keep(&app, kind, &question, "entendu");
         }
     }
-    out.say(&aloud(&answer, claude::ready(&db)));
+    if answer.private && !documents::config(&db).aloud {
+        out.say(phrases::pick(phrases::SHOWN));
+    } else {
+        out.say(&aloud(&answer, claude::ready(&db)));
+    }
     out.end(&app, answer.hang_up);
-    if !private && !answer.chat {
-        remember(&st, Turn { question, answer: answer.text.clone(), calls, blocks: answer.blocks.clone() });
+    if !secret && !answer.chat {
+        remember(&st, Turn { question, answer: answer.text.clone(), calls, blocks: if answer.private { vec![] } else { answer.blocks.clone() }, private: answer.private });
     }
     Ok(Some(answer))
 }
@@ -1269,7 +1360,9 @@ pub fn jarvis_cancel(state: State<'_, JarvisState>) {
 
 /// Nouvelle conversation.
 #[tauri::command]
-pub fn jarvis_reset(state: State<'_, JarvisState>) {
+pub fn jarvis_reset(app: AppHandle, state: State<'_, JarvisState>) {
+    documents::forget(&app);
+    *state.offer.lock() = None;
     state.cancel.notify_waiters();
     state.turns.lock().clear();
     state.outside.forget();
@@ -1363,7 +1456,7 @@ pub async fn jarvis_claude_send(app: AppHandle, id: String, choices: Vec<claude:
             calls.extend(f.calls);
             blocks.extend(f.blocks);
             let answer = Answer { text: f.text, by: "claude", note: f.note, blocks, suggest: false, sources: f.sources, cost: Some(f.cost), ..Default::default() };
-            remember(&st, Turn { question, answer: answer.text.clone(), calls, blocks: answer.blocks.clone() });
+            remember(&st, Turn { question, answer: answer.text.clone(), calls, blocks: answer.blocks.clone(), private: false });
             json!({ "answer": answer })
         }
     }))
@@ -1493,7 +1586,7 @@ pub async fn jarvis_test(app: AppHandle) -> AppResult<Value> {
     let call = Call::new("finances", json!({ "periode": "ce_mois", "categorie": "restaurants" }));
     let subject = Subject {
         system: system_prompt("", ""),
-        functions: functions(false, false),
+        functions: functions(false, false, false),
         now: moment(Local::now()),
         turns: &[],
         question: "Combien ai-je dépensé en restaurants ce mois-ci ?",
@@ -1509,7 +1602,7 @@ pub async fn jarvis_test(app: AppHandle) -> AppResult<Value> {
     let gpu = st.ollama.loaded().await.ok().and_then(|l| l.into_iter().find(|(n, _)| *n == model.name)).map(|(_, g)| g);
     match r {
         Ok(t) => Ok(json!({ "model": model.name, "loadSeconds": load.as_secs_f64(), "seconds": seconds, "gpu": gpu, "answer": t.text, "ok": check::has_number(&t.text) })),
-        Err(Failure::Unverified { .. } | Failure::TooHard { .. } | Failure::Order(_)) => Ok(json!({ "model": model.name, "loadSeconds": load.as_secs_f64(), "seconds": seconds, "gpu": gpu, "answer": null, "ok": false })),
+        Err(Failure::Unverified { .. } | Failure::TooHard { .. } | Failure::Order(_) | Failure::Papers) => Ok(json!({ "model": model.name, "loadSeconds": load.as_secs_f64(), "seconds": seconds, "gpu": gpu, "answer": null, "ok": false })),
         Err(Failure::Ollama(e)) => Err(AppError::msg(e)),
     }
 }
@@ -1574,7 +1667,7 @@ mod tests {
         json!({ "message": { "role": "assistant", "content": "", "tool_calls": [{ "function": { "name": name, "arguments": args } }] } })
     }
     fn model() -> Model {
-        Model { name: "m".into(), size: 1, tools: true, thinking: true }
+        Model { name: "m".into(), size: 1, tools: true, thinking: true, vision: false }
     }
     async fn data(_: Call) -> AppResult<Block> {
         let mut b = Block::new("Finances");
@@ -1588,7 +1681,7 @@ mod tests {
         (r, seen)
     }
     fn about<'a>(question: &'a str, turns: &'a [(String, String, String)], known: &'a [Call], first: bool) -> Subject<'a> {
-        Subject { system: "Règles".into(), functions: functions(true, true), now: "Nous sommes le 22 décembre 2026".into(), turns, question, known, first }
+        Subject { system: "Règles".into(), functions: functions(true, true, false), now: "Nous sommes le 22 décembre 2026".into(), turns, question, known, first }
     }
     fn call() -> Call {
         Call::new("finances", json!({ "categorie": "restaurants" }))
@@ -1756,7 +1849,7 @@ mod tests {
     fn cleans_and_chooses() {
         assert_eq!(clean("<think>hum 12</think>\n## Bonjour **vous**"), "Bonjour vous");
         assert_eq!(clean("réflexion</think>Voilà."), "Voilà.");
-        let m = |n: &str, size, tools| Model { name: n.into(), size, tools, thinking: false };
+        let m = |n: &str, size, tools| Model { name: n.into(), size, tools, thinking: false, vision: false };
         let list = [m("llama3:8b", 5_000_000_000, false), m("mistral:7b", 4_000_000_000, true), m("gros:70b", 40_000_000_000, true)];
         assert_eq!(ollama::choose(&list, "").unwrap().name, "mistral:7b");
         assert_eq!(ollama::choose(&list, "gros:70b").unwrap().name, "gros:70b");
@@ -1812,6 +1905,19 @@ mod tests {
         }
     }
 
+    /// Documents et écran, avec une vraie IA locale.
+    #[tokio::test]
+    async fn reads_and_sees() {
+        let Ok(name) = std::env::var("PULSE_TEST_OLLAMA") else { return };
+        let mut ai = Ollama::new(ollama::URL);
+        ai.slow = 8;
+        let model = ai.models().await.unwrap().into_iter().find(|m| m.name == name).unwrap();
+        println!("{model:?}");
+        documents::tests::with_real_ai(&ai, &model).await;
+        assert!(model.vision);
+        look::tests::with_real_ai(&ai, &model).await;
+    }
+
     /// Essai avec une vraie IA locale : PULSE_TEST_OLLAMA=<modèle>. Affiche ses réponses, et vérifie qu'elles restent courtes.
     #[tokio::test]
     async fn speaks_naturally() {
@@ -1831,14 +1937,14 @@ mod tests {
         const ABOUT: &str = "\n- « Mon frère s'appelle Tom »\n- « J'adore le rap français »\n- « On lance une société d'e-commerce à deux »";
         // La première fois, l'IA lit ses consignes ; ensuite, elle s'en souvient.
         let t = Instant::now();
-        ai.prime(&model, &system_prompt("Léa", ABOUT), &functions(false, true)).await.unwrap();
+        ai.prime(&model, &system_prompt("Léa", ABOUT), &functions(false, true, false)).await.unwrap();
         println!("consignes lues en {:.0} s", t.elapsed().as_secs_f32());
         let mut long = vec![];
         for q in list.iter().filter(|q| only.is_empty() || only.split('|').any(|o| q.contains(o))) {
             let known = if memory::notice(q).is_some() || command::tells(q) { vec![] } else { intent::guess(q, None, &[], now.date_naive()) };
             let t = Instant::now();
             let first = std::sync::OnceLock::new();
-            let subject = Subject { system: system_prompt("Léa", ABOUT), functions: functions(false, true), now: moment(now), turns: &[], question: q, known: &known, first: !known.is_empty() };
+            let subject = Subject { system: system_prompt("Léa", ABOUT), functions: functions(false, true, false), now: moment(now), turns: &[], question: q, known: &known, first: !known.is_empty() };
             let r = think(&ai, &model, subject, |c| std::future::ready(tools::tests::offline(&db, &c)), &|_| { let _ = first.set(t.elapsed()); }, &|k| println!("    (retient : {k})")).await;
             let said = match r {
                 Ok(t) => t.text,

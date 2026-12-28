@@ -1,0 +1,507 @@
+//! Voir : l'écran, seulement quand on le demande, et les pages scannées.
+//!
+//! Une image prise ici ne quitte pas la mémoire : elle n'est jamais écrite sur le disque, et disparaît dès la réponse.
+use crate::error::{AppError, AppResult};
+
+/// Image en BGRA, ligne par ligne, du haut vers le bas.
+#[derive(Clone, Default)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub px: Vec<u8>,
+}
+
+/// Rectangle de l'écran, en pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Area {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+/// Au-delà, l'IA locale met trop longtemps à regarder ; le texte, lui, est lu à part sur l'image entière.
+const LONGEST: u32 = 1288;
+
+impl Image {
+    /// Réduite pour l'IA, en faisant la moyenne des pixels, puis enregistrée en PNG.
+    pub fn small_png(&self) -> AppResult<Vec<u8>> {
+        let scale = (self.width.max(self.height) as f32 / LONGEST as f32).max(1.0);
+        let (w, h) = (((self.width as f32 / scale) as u32).max(1), ((self.height as f32 / scale) as u32).max(1));
+        let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+        for y in 0..h {
+            let (y0, y1) = span(y, h, self.height);
+            for x in 0..w {
+                let (x0, x1) = span(x, w, self.width);
+                let mut sum = [0u32; 3];
+                for sy in y0..y1 {
+                    for sx in x0..x1 {
+                        let i = ((sy * self.width + sx) * 4) as usize;
+                        sum[0] += self.px[i + 2] as u32;
+                        sum[1] += self.px[i + 1] as u32;
+                        sum[2] += self.px[i] as u32;
+                    }
+                }
+                let n = ((y1 - y0) * (x1 - x0)).max(1);
+                rgb.extend(sum.map(|s| (s / n) as u8));
+            }
+        }
+        let mut out = vec![];
+        let mut e = png::Encoder::new(&mut out, w, h);
+        e.set_color(png::ColorType::Rgb);
+        e.set_depth(png::BitDepth::Eight);
+        e.set_compression(png::Compression::Fast);
+        e.write_header().and_then(|mut w| w.write_image_data(&rgb)).map_err(|e| AppError::msg(e.to_string()))?;
+        Ok(out)
+    }
+
+    /// Tout d'une seule couleur : une vidéo protégée, par exemple, ne se laisse pas regarder.
+    pub fn is_blank(&self) -> bool {
+        let first = self.px.get(..3);
+        self.px.chunks_exact(4).step_by(97).all(|p| Some(&p[..3]) == first)
+    }
+}
+
+fn span(i: u32, n: u32, full: u32) -> (u32, u32) {
+    let a = (i as u64 * full as u64 / n as u64) as u32;
+    let b = ((i as u64 + 1) * full as u64 / n as u64) as u32;
+    (a, b.max(a + 1).min(full))
+}
+
+/// Liseré de lumière dessiné autour de ce que Jarvis regarde : blanc, plus doux vers l'intérieur. BGRA prémultiplié.
+fn rim(width: u32, height: u32, unit: f32) -> Vec<u8> {
+    let (w, h) = (width as i32, height as i32);
+    let (radius, line, glow) = (9.0 * unit, 1.6 * unit, 26.0 * unit);
+    let band = (glow + radius).ceil() as i32;
+    let mut px = vec![0u8; (width * height * 4) as usize];
+    let mut dot = |x: i32, y: i32| {
+        // Distance au bord d'un rectangle aux coins arrondis, vers l'intérieur.
+        let (cx, cy) = (x as f32 + 0.5 - w as f32 / 2.0, y as f32 + 0.5 - h as f32 / 2.0);
+        let (qx, qy) = (cx.abs() - w as f32 / 2.0 + radius, cy.abs() - h as f32 / 2.0 + radius);
+        let inside = -((qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - radius);
+        if inside <= 0.0 {
+            return;
+        }
+        let edge = inside.min(1.0);
+        let a = if inside < line { 0.95 } else { 0.34 * (1.0 - (inside - line) / glow).max(0.0).powi(2) } * edge;
+        let v = (a * 255.0).round() as u8;
+        let i = ((y * w + x) * 4) as usize;
+        px[i..i + 4].copy_from_slice(&[v; 4]);
+    };
+    for y in 0..h {
+        if y < band || y >= h - band {
+            (0..w).for_each(|x| dot(x, y));
+        } else {
+            (0..band.min(w)).chain((w - band).max(band.min(w))..w).for_each(|x| dot(x, y));
+        }
+    }
+    px
+}
+
+#[cfg(windows)]
+pub use imp::*;
+
+#[cfg(windows)]
+mod imp {
+    use super::{rim, Area, Image};
+    use crate::error::{AppError, AppResult};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+    use windows::core::{w, Interface, HSTRING};
+    use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
+    use windows::Globalization::Language;
+    use windows::Graphics::Imaging::{BitmapAlphaMode, BitmapDecoder, BitmapPixelFormat, SoftwareBitmap};
+    use windows::Media::Ocr::OcrEngine;
+    use windows::Storage::Streams::{DataReader, DataWriter, IRandomAccessStream, InMemoryRandomAccessStream};
+    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+    use windows::Win32::Graphics::Dwm::{DwmFlush, DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+    use windows::Win32::Graphics::Gdi::*;
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+
+    fn say(e: windows::core::Error) -> AppError {
+        AppError::msg(e.message().trim().to_string())
+    }
+
+    fn clip(r: RECT, m: RECT) -> Area {
+        let (x, y) = (r.left.max(m.left), r.top.max(m.top));
+        Area { x, y, width: r.right.min(m.right) - x, height: r.bottom.min(m.bottom) - y }
+    }
+
+    /// Partie visible d'une fenêtre, et l'écran où elle se trouve.
+    pub fn areas(hwnd: isize) -> Option<(Area, Area)> {
+        let h = HWND(hwnd as *mut _);
+        unsafe {
+            let mut r = RECT::default();
+            if DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as *mut _, std::mem::size_of::<RECT>() as u32).is_err() {
+                GetWindowRect(h, &mut r).ok()?;
+            }
+            let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut info).ok().ok()?;
+            let m = info.rcMonitor;
+            Some((clip(r, m), clip(m, m)))
+        }
+    }
+
+    /// Écran où se trouve la souris.
+    pub fn screen() -> Option<Area> {
+        unsafe {
+            let mut p = POINT::default();
+            let _ = GetCursorPos(&mut p);
+            let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTOPRIMARY), &mut info).ok().ok()?;
+            Some(clip(info.rcMonitor, info.rcMonitor))
+        }
+    }
+
+    /// Cache une fenêtre de Pulse aux captures, le temps d'un regard, sans la faire disparaître de l'écran.
+    pub struct Unseen(Option<HWND>);
+
+    impl Unseen {
+        pub fn new(hwnd: isize) -> Self {
+            let h = HWND(hwnd as *mut _);
+            unsafe {
+                let ok = SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE).is_ok();
+                if ok {
+                    // Windows l'applique à l'image suivante.
+                    let _ = DwmFlush();
+                    let _ = DwmFlush();
+                }
+                Unseen(ok.then_some(h))
+            }
+        }
+        pub fn worked(&self) -> bool {
+            self.0.is_some()
+        }
+    }
+
+    impl Drop for Unseen {
+        fn drop(&mut self) {
+            if let Some(h) = self.0 {
+                unsafe {
+                    let _ = SetWindowDisplayAffinity(h, WDA_NONE);
+                }
+            }
+        }
+    }
+
+    /// Regarde une partie de l'écran. Rien n'est écrit sur le disque.
+    pub fn grab(a: Area) -> AppResult<Image> {
+        if a.width < 8 || a.height < 8 {
+            return Err(AppError::msg("Il n'y a rien à regarder."));
+        }
+        let mut px = vec![0u8; (a.width * a.height * 4) as usize];
+        let ok = unsafe {
+            let dc = GetDC(None);
+            let mem = CreateCompatibleDC(dc);
+            let bmp = CreateCompatibleBitmap(dc, a.width, a.height);
+            let old = SelectObject(mem, bmp);
+            let copied = BitBlt(mem, 0, 0, a.width, a.height, dc, a.x, a.y, SRCCOPY | CAPTUREBLT).is_ok();
+            SelectObject(mem, old);
+            let mut info = header(a.width, a.height);
+            let rows = GetDIBits(mem, bmp, 0, a.height as u32, Some(px.as_mut_ptr() as *mut _), &mut info, DIB_RGB_COLORS);
+            let _ = DeleteObject(bmp);
+            let _ = DeleteDC(mem);
+            ReleaseDC(None, dc);
+            copied && rows == a.height
+        };
+        if !ok {
+            return Err(AppError::msg("Windows ne me laisse pas regarder l'écran."));
+        }
+        Ok(Image { width: a.width as u32, height: a.height as u32, px })
+    }
+
+    fn header(width: i32, height: i32) -> BITMAPINFO {
+        BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: width, biHeight: -height, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() },
+            ..Default::default()
+        }
+    }
+
+    // ---------------- Liseré ----------------
+
+    /// Liseré autour de ce qui est regardé. Il reste tant qu'il n'est pas lâché, puis s'efface en douceur.
+    pub struct Rim(Arc<AtomicBool>);
+
+    impl Rim {
+        pub fn show(a: Area) -> Rim {
+            let done = Arc::new(AtomicBool::new(false));
+            let over = done.clone();
+            let _ = std::thread::Builder::new().name("pulse-lisere".into()).spawn(move || unsafe {
+                if let Err(e) = glow(a, &over) {
+                    log::warn!("liseré : {e}");
+                }
+            });
+            Rim(done)
+        }
+    }
+
+    impl Drop for Rim {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+
+    unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        DefWindowProcW(h, m, w, l)
+    }
+
+    /// Une fenêtre transparente aux clics, posée par-dessus : elle n'est là que pour être vue.
+    unsafe fn glow(a: Area, over: &AtomicBool) -> windows::core::Result<()> {
+        const LEAST: Duration = Duration::from_millis(1100);
+        const MOST: Duration = Duration::from_secs(90);
+        let class = w!("PulseLisere");
+        let module = GetModuleHandleW(None)?;
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: module.into(), lpszClassName: class, ..Default::default() });
+        let h = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class, w!(""), WS_POPUP, a.x, a.y, a.width, a.height, None, None, module, None)?;
+        let dc = GetDC(None);
+        let mem = CreateCompatibleDC(dc);
+        let mut bits = std::ptr::null_mut();
+        let bmp = CreateDIBSection(mem, &header(a.width, a.height), DIB_RGB_COLORS, &mut bits, None, 0)?;
+        let px = rim(a.width as u32, a.height as u32, (GetDpiForSystemOr96() as f32 / 96.0).max(1.0));
+        std::ptr::copy_nonoverlapping(px.as_ptr(), bits as *mut u8, px.len());
+        drop(px);
+        let old = SelectObject(mem, bmp);
+        let (at, size, zero) = (POINT { x: a.x, y: a.y }, SIZE { cx: a.width, cy: a.height }, POINT::default());
+        let paint = |alpha: f32| {
+            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: (alpha.clamp(0.0, 1.0) * 255.0) as u8, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
+            let _ = UpdateLayeredWindow(h, dc, Some(&at), Some(&size), mem, Some(&zero), COLORREF(0), Some(&blend), ULW_ALPHA);
+        };
+        paint(0.0);
+        let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+        let start = Instant::now();
+        let mut leaving: Option<Instant> = None;
+        loop {
+            let mut m = MSG::default();
+            while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                DispatchMessageW(&m);
+            }
+            let t = start.elapsed();
+            if leaving.is_none() && ((over.load(Ordering::Relaxed) && t > LEAST) || t > MOST) {
+                leaving = Some(Instant::now());
+            }
+            match leaving {
+                None if t.as_millis() < 260 => paint(ease(t.as_secs_f32() / 0.26)),
+                None => {
+                    paint(1.0);
+                    // Plus rien ne bouge : inutile de redessiner soixante fois par seconde.
+                    std::thread::sleep(Duration::from_millis(60));
+                    continue;
+                }
+                Some(l) => {
+                    let k = l.elapsed().as_secs_f32() / 0.42;
+                    if k >= 1.0 {
+                        break;
+                    }
+                    paint(1.0 - ease(k));
+                }
+            }
+            let _ = DwmFlush();
+        }
+        let _ = DestroyWindow(h);
+        SelectObject(mem, old);
+        let _ = DeleteObject(bmp);
+        let _ = DeleteDC(mem);
+        ReleaseDC(None, dc);
+        Ok(())
+    }
+
+    fn ease(k: f32) -> f32 {
+        1.0 - (1.0 - k.clamp(0.0, 1.0)).powi(3)
+    }
+
+    #[allow(non_snake_case)]
+    unsafe fn GetDpiForSystemOr96() -> i32 {
+        let dc = GetDC(None);
+        let d = GetDeviceCaps(dc, LOGPIXELSX);
+        ReleaseDC(None, dc);
+        if d > 0 { d } else { 96 }
+    }
+
+    // ---------------- Lire du texte dans une image ----------------
+
+    /// Reconnaissance de texte de Windows, en français si possible, sinon dans la langue du PC.
+    fn engine() -> AppResult<OcrEngine> {
+        let french = || {
+            let l = Language::CreateLanguage(&HSTRING::from("fr-FR"))?;
+            if OcrEngine::IsLanguageSupported(&l)? { OcrEngine::TryCreateFromLanguage(&l) } else { OcrEngine::TryCreateFromUserProfileLanguages() }
+        };
+        let first = || OcrEngine::TryCreateFromLanguage(&OcrEngine::AvailableRecognizerLanguages()?.GetAt(0)?);
+        french().or_else(|_| first()).map_err(|_| AppError::msg("La lecture d'images n'est pas installée dans Windows."))
+    }
+
+    fn lines(bmp: &SoftwareBitmap) -> AppResult<Vec<String>> {
+        let e = engine()?;
+        (|| {
+            let r = e.RecognizeAsync(bmp)?.get()?;
+            let mut out = vec![];
+            for l in r.Lines()? {
+                out.push(l.Text()?.to_string_lossy());
+            }
+            Ok(out)
+        })()
+        .map_err(say)
+    }
+
+    pub fn read_image(i: &Image) -> AppResult<Vec<String>> {
+        let bmp = (|| {
+            let writer = DataWriter::new()?;
+            writer.WriteBytes(&i.px)?;
+            SoftwareBitmap::CreateCopyWithAlphaFromBuffer(&writer.DetachBuffer()?, BitmapPixelFormat::Bgra8, i.width as i32, i.height as i32, BitmapAlphaMode::Ignore)
+        })()
+        .map_err(say)?;
+        lines(&bmp)
+    }
+
+    fn stream(bytes: &[u8]) -> windows::core::Result<IRandomAccessStream> {
+        let s = InMemoryRandomAccessStream::new()?;
+        let w = DataWriter::CreateDataWriter(&s.GetOutputStreamAt(0)?)?;
+        w.WriteBytes(bytes)?;
+        w.StoreAsync()?.get()?;
+        w.FlushAsync()?.get()?;
+        s.cast()
+    }
+
+    fn decode(s: &IRandomAccessStream) -> windows::core::Result<SoftwareBitmap> {
+        BitmapDecoder::CreateAsync(s)?.get()?.GetSoftwareBitmapConvertedAsync(BitmapPixelFormat::Bgra8, BitmapAlphaMode::Premultiplied)?.get()
+    }
+
+    /// Texte de certaines pages d'un PDF scanné (la première porte le numéro 0). `each` reçoit chaque page lue.
+    pub fn read_pdf_pages(bytes: &[u8], wanted: Option<&[usize]>, most: usize, mut each: impl FnMut(usize, String)) -> AppResult<usize> {
+        const WIDTH: u32 = 1900;
+        let (doc, count) = (|| {
+            let d = PdfDocument::LoadFromStreamAsync(&stream(bytes)?)?.get()?;
+            let n = d.PageCount()? as usize;
+            Ok((d, n))
+        })()
+        .map_err(say)?;
+        let all: Vec<usize> = (0..count).collect();
+        for &i in wanted.unwrap_or(&all).iter().filter(|i| **i < count).take(most) {
+            let bmp = (|| {
+                let out = InMemoryRandomAccessStream::new()?;
+                let o = PdfPageRenderOptions::new()?;
+                o.SetDestinationWidth(WIDTH)?;
+                doc.GetPage(i as u32)?.RenderWithOptionsToStreamAsync(&out, &o)?.get()?;
+                decode(&out.cast()?)
+            })()
+            .map_err(say)?;
+            each(i, lines(&bmp)?.join("\n"));
+        }
+        Ok(count)
+    }
+
+    /// Photo ou capture enregistrée par l'utilisateur.
+    pub fn open_image(bytes: &[u8]) -> AppResult<Image> {
+        (|| {
+            let bmp = decode(&stream(bytes)?)?;
+            let (width, height) = (bmp.PixelWidth()? as u32, bmp.PixelHeight()? as u32);
+            let buf = windows::Storage::Streams::Buffer::Create(width * height * 4)?;
+            bmp.CopyToBuffer(&buf)?;
+            let mut px = vec![0u8; buf.Length()? as usize];
+            DataReader::FromBuffer(&buf)?.ReadBytes(&mut px)?;
+            Ok(Image { width, height, px })
+        })()
+        .map_err(say)
+    }
+}
+
+#[cfg(not(windows))]
+pub use stub::*;
+
+#[cfg(not(windows))]
+mod stub {
+    use super::{Area, Image};
+    use crate::error::{AppError, AppResult};
+    const ONLY: &str = "Disponible uniquement sous Windows.";
+
+    pub struct Unseen;
+    impl Unseen {
+        pub fn new(_: isize) -> Self {
+            Unseen
+        }
+        pub fn worked(&self) -> bool {
+            true
+        }
+    }
+    pub struct Rim;
+    impl Rim {
+        pub fn show(_: Area) -> Rim {
+            Rim
+        }
+    }
+    pub fn areas(_: isize) -> Option<(Area, Area)> {
+        None
+    }
+    pub fn screen() -> Option<Area> {
+        None
+    }
+    pub fn grab(_: Area) -> AppResult<Image> {
+        Err(AppError::msg(ONLY))
+    }
+    pub fn read_image(_: &Image) -> AppResult<Vec<String>> {
+        Err(AppError::msg(ONLY))
+    }
+    pub fn read_pdf_pages(_: &[u8], _: Option<&[usize]>, _: usize, _: impl FnMut(usize, String)) -> AppResult<usize> {
+        Err(AppError::msg(ONLY))
+    }
+    pub fn open_image(_: &[u8]) -> AppResult<Image> {
+        Err(AppError::msg(ONLY))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shrinks_without_losing_the_picture() {
+        // Moitié gauche rouge, moitié droite bleue.
+        let (w, h) = (2576u32, 100u32);
+        let px = (0..w * h).flat_map(|i| if i % w < w / 2 { [0, 0, 255, 255] } else { [255, 0, 0, 255] }).collect();
+        let i = Image { width: w, height: h, px };
+        assert!(!i.is_blank());
+        let png = i.small_png().unwrap();
+        let mut r = png::Decoder::new(std::io::Cursor::new(png)).read_info().unwrap();
+        let mut out = vec![0; r.output_buffer_size().unwrap()];
+        let info = r.next_frame(&mut out).unwrap();
+        assert_eq!((info.width, info.height), (1288, 50));
+        assert_eq!((&out[..3], &out[(1288 - 1) * 3..1288 * 3]), (&[255, 0, 0][..], &[0, 0, 255][..]));
+        // Une petite image reste telle quelle.
+        let s = Image { width: 20, height: 10, px: vec![9; 800] };
+        assert!(s.is_blank() && s.small_png().is_ok());
+    }
+
+    #[test]
+    fn draws_a_rim_of_light() {
+        let (w, h) = (400u32, 300u32);
+        let px = rim(w, h, 1.0);
+        let a = |x: u32, y: u32| px[((y * w + x) * 4 + 3) as usize];
+        assert_eq!(a(0, 0), 0, "coin arrondi");
+        assert!(a(200, 1) > 200 && a(1, 150) > 200, "bord net");
+        assert!(a(200, 8) > 20 && a(200, 8) < 120 && a(200, 20) < a(200, 8), "lueur vers l'intérieur");
+        assert_eq!(a(200, 150), 0, "le milieu reste libre");
+    }
+
+    /// Sur un vrai bureau : le liseré se voit, puis disparaît sans laisser de trace.
+    #[cfg(windows)]
+    #[test]
+    fn looks_at_the_screen() {
+        use std::time::{Duration, Instant};
+        let Some(all) = screen() else { return };
+        let area = Area { x: all.x + 40, y: all.y + 40, width: 700, height: 420 };
+        let t = Instant::now();
+        let before = grab(area).unwrap();
+        println!("regard : {:?} pour {}x{}, écran {all:?}", t.elapsed(), before.width, before.height);
+        let light = |i: &Image| (60..640).map(|x| i.px[x * 4] as u32).sum::<u32>() / 580;
+        let rim = Rim::show(area);
+        std::thread::sleep(Duration::from_millis(700));
+        let during = grab(area).unwrap();
+        drop(rim);
+        std::thread::sleep(Duration::from_millis(1800));
+        let after = grab(area).unwrap();
+        println!("bord : {} puis {} puis {}", light(&before), light(&during), light(&after));
+        assert!(light(&during) > 200, "le liseré se voit");
+        assert!(light(&after).abs_diff(light(&before)) < 12, "et disparaît");
+    }
+}

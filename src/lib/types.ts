@@ -1,5 +1,5 @@
 /** Sous-catégories des Paramètres, affichées dans la barre latérale. */
-export type SettingsTab = "look" | "home" | "jarvis" | "voice" | "modes" | "memory" | "links" | "system" | "updates" | "data" | "about";
+export type SettingsTab = "look" | "home" | "jarvis" | "voice" | "modes" | "memory" | "documents" | "links" | "system" | "updates" | "data" | "about";
 export type PageId = "home" | "business" | "finances" | "agenda" | "friends" | "pc" | "media" | "settings";
 
 export interface CpuInfo {
@@ -121,6 +121,37 @@ export interface JarvisAnswer {
   done?: boolean;
   /** ce qu'il vient de retenir, au passage */
   kept?: MemoryFact | null;
+  /** vient des documents, de l'écran ou des mails : jamais proposé à Claude */
+  private?: boolean;
+  /** extraits de documents, mot pour mot */
+  quotes?: JarvisQuote[];
+  /** phrase à poser d'un clic pour qu'il regarde l'écran */
+  offer?: string | null;
+}
+export interface JarvisQuote {
+  id: number;
+  name: string;
+  page: number;
+  pages: number;
+  text: string;
+}
+/** Fichier posé sur la barre ; `pages` à 0 : encore en lecture. */
+export interface DroppedFile {
+  name: string;
+  pages: number;
+  picture: boolean;
+  scanned: boolean;
+  error: string | null;
+}
+export interface DocumentsState {
+  folders: { path: string; count: number; present: boolean }[];
+  unreadable: { name: string; why: string }[];
+  total: number;
+  /** fichiers encore à lire */
+  left: number;
+  full: boolean;
+  aloud: boolean;
+  screen: boolean;
 }
 export interface MemoryState {
   config: { learn: boolean };
@@ -141,6 +172,8 @@ export interface JarvisNotice {
   kind: "matin" | "chaleur" | "disque";
   text: string;
   blocks: JarvisBlock[];
+  /** à dire à voix haute, si ce n'est pas le texte affiché */
+  aloud?: string | null;
 }
 /** Un souvenir de Jarvis : une phrase de l'utilisateur, mot pour mot. */
 export interface MemoryFact {

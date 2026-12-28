@@ -110,6 +110,13 @@ Top 5 par processeur, mémoire ou carte graphique, regroupé par application (me
 - **Applications, jeux et sites** : menu Démarrer, bibliothèques Steam, sites connus ou ajoutés dans les réglages, sinon une recherche. Navigateur au choix. Seuls des éléments trouvés sur le PC sont lancés, jamais une commande dictée.
 - **Accord vocal exclu** : un envoi à Claude demande toujours un clic.
 
+### Documents, écran, mails
+- **Documents** (`documents.rs`, `reader.rs`) : dossiers choisis, ou fichier déposé sur la barre (gardé en mémoire seulement). Chaque fichier est lu par un second Pulse sans fenêtre (`pulse.exe --lire`) : s'il est abîmé ou piégé, seul ce lecteur s'arrête. Index SQLite FTS5 à part (`documents.db`), jamais exporté, effacé avec le dossier. L'IA locale répond d'après sept passages au plus, sans aucune fonction à appeler ; ses nombres sont vérifiés, et l'extrait affiché est recopié par Pulse.
+- **Pages scannées** : lues par la reconnaissance de texte de Windows, 40 pages au plus.
+- **Écran** (`look.rs`, `sight.rs`) : à la demande, la fenêtre de devant ou tout l'écran. L'image reste en mémoire, l'IA locale la regarde avec le texte lu par Windows, puis elle disparaît. Refusé si un jeu est ouvert.
+- **Gmail** (`mails.rs`) : IMAP en lecture seule (`EXAMINE`, `BODY.PEEK` de l'expéditeur et de l'objet), libellé « important » de Gmail. Mot de passe d'application dans le coffre-fort de Windows. Jamais transmis à une IA, ni gardé dans la conversation.
+- **Voix** : ces réponses ne sont pas dites (elles passeraient par ElevenLabs), sauf réglage contraire.
+
 ### Messages entre deux Pulse
 Deux personnes, chacune son PC : on laisse un message, l'autre le voit en haut de son Pulse, tout de suite ou à la prochaine ouverture. Désactivé tant qu'un nom n'est pas choisi dans la page Messages.
 - **Relier** : l'un crée un code de 80 bits (24 h, une seule fois), l'autre le tape, le premier confirme. Un Pulse n'est relié qu'à un seul autre. Les clés publiques s'échangent chiffrées avec ce code ; le relais n'en voit que l'empreinte.

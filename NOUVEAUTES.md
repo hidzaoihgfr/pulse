@@ -3,6 +3,13 @@
 Ce fichier est affiché dans Pulse après chaque mise à jour, et sur la page de chaque version.
 Une version : `## numéro | date | titre`, puis une ligne par nouveauté.
 
+## 2.1.0 | 2026-12-28 | Jarvis lit et regarde
+- Vos documents : choisissez des dossiers dans Paramètres, Documents et écran, puis demandez « que dit mon contrat sur la résiliation ? ». Il répond avec le passage exact et sa page, et un clic l'ouvre. PDF, Word, textes, et même les pages scannées.
+- Un seul fichier ? Déposez-le sur sa barre, ou prenez le trombone. « Résume-le », puis posez vos questions. Il n'est lu qu'en mémoire.
+- Votre écran, seulement quand vous le demandez : « regarde mon écran, c'est quoi cette erreur ? ». Un liseré blanc montre ce qu'il voit, et l'image est effacée aussitôt. Jamais pendant un jeu. Il faut une IA qui sait voir, comme celle conseillée dans Paramètres, Jarvis.
+- Vos mails importants dans le point du matin : l'expéditeur et l'objet, en lecture seule. Gmail se relie dans Paramètres, Connexions.
+- Tout se passe sur ce PC. À voix haute, il ne lit ni vos documents, ni votre écran, ni vos mails, sauf si vous l'activez.
+
 ## 2.0.0 | 2026-12-27 | Jarvis change de dimension
 - Il répond presque sans attente : il commence à parler pendant qu'il réfléchit encore, et vous pouvez le couper en parlant, ou enchaîner sans redire « OK Jarvis ».
 - Il parle plus naturellement, ne répète plus les mêmes formules, et baisse la voix le soir. Une nouvelle IA, bien plus à l'aise en français, est à télécharger dans Paramètres, Jarvis (6 Go).

@@ -20,6 +20,8 @@ pub struct Model {
     /// Sait appeler des fonctions : indispensable pour consulter les données.
     pub tools: bool,
     pub thinking: bool,
+    /// Sait regarder une image.
+    pub vision: bool,
 }
 
 #[derive(Clone)]
@@ -72,7 +74,7 @@ impl Ollama {
             let Some(name) = m["name"].as_str() else { continue };
             let show = self.post("/api/show", &json!({ "model": name }), 5).await.unwrap_or_default();
             let can = |c: &str| show["capabilities"].as_array().map(|a| a.iter().any(|x| x == c)).unwrap_or(false);
-            out.push(Model { name: name.into(), size: m["size"].as_u64().unwrap_or(0), tools: can("tools"), thinking: can("thinking") });
+            out.push(Model { name: name.into(), size: m["size"].as_u64().unwrap_or(0), tools: can("tools"), thinking: can("thinking"), vision: can("vision") });
         }
         Ok(out)
     }
@@ -126,15 +128,20 @@ impl Ollama {
 
     /// Réponse contrainte à un format JSON : l'IA recopie des morceaux de phrase, rien de plus.
     pub async fn extract(&self, model: &Model, system: &str, text: &str, format: &Value) -> AppResult<Value> {
+        self.structured(model, system, text, format, 250, 60).await
+    }
+
+    /// De même, avec une longueur et un délai choisis.
+    pub async fn structured(&self, model: &Model, system: &str, text: &str, format: &Value, length: u32, timeout: u64) -> AppResult<Value> {
         let mut body = json!({
             "model": model.name, "stream": false, "keep_alive": KEEP_ALIVE, "format": format,
             "messages": [{ "role": "system", "content": system }, { "role": "user", "content": text }],
-            "options": { "temperature": 0, "num_ctx": CONTEXT, "num_predict": 250 }
+            "options": { "temperature": 0, "num_ctx": CONTEXT, "num_predict": length }
         });
         if model.thinking {
             body["think"] = json!(false);
         }
-        let v = self.post("/api/chat", &body, 60).await?;
+        let v = self.post("/api/chat", &body, timeout).await?;
         serde_json::from_str(v["message"]["content"].as_str().unwrap_or("")).map_err(|_| AppError::msg("Réponse illisible"))
     }
 

@@ -148,6 +148,10 @@ fn keep_errors(dir: &std::path::Path) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Un second Pulse, sans fenêtre, ne sert qu'à lire un document.
+    if jarvis::reads_for_pulse() {
+        return;
+    }
     // Lancement automatique avec Windows (« --minimized » : ancienne inscription, avant la 0.3.2).
     // Pulse s'ouvre désormais au premier plan dans les deux cas.
     let launched_at_boot = std::env::args().any(|a| a == "--autostart" || a == "--minimized");
@@ -222,6 +226,7 @@ pub fn run() {
             // La barre de Jarvis se cache dès qu'on clique ailleurs ; Alt+F4 la cache aussi.
             WindowEvent::Focused(true) if window.label() == jarvis::window::LABEL => jarvis::window::on_focus(window.app_handle()),
             WindowEvent::Focused(false) if window.label() == jarvis::window::LABEL => jarvis::window::on_blur(window.app_handle()),
+            WindowEvent::DragDrop(e) if window.label() == jarvis::window::LABEL => jarvis::window::on_drag(window.app_handle(), e),
             WindowEvent::Moved(p) if window.label() == jarvis::window::LABEL => jarvis::window::on_moved(window.app_handle(), p.x, p.y),
             WindowEvent::CloseRequested { api, .. } if window.label() == jarvis::window::LABEL => {
                 api.prevent_close();
@@ -284,6 +289,18 @@ pub fn run() {
             jarvis::initiatives::initiatives_config,
             jarvis::initiatives::initiatives_configure,
             jarvis::initiatives::initiatives_try,
+            jarvis::documents::documents_state,
+            jarvis::documents::documents_add,
+            jarvis::documents::documents_remove,
+            jarvis::documents::documents_configure,
+            jarvis::documents::documents_refresh,
+            jarvis::documents::documents_dropped,
+            jarvis::documents::documents_leave,
+            jarvis::documents::documents_pick,
+            jarvis::documents::documents_open,
+            jarvis::mails::mails_state,
+            jarvis::mails::mails_link,
+            jarvis::mails::mails_unlink,
             jarvis::discord::discord_state,
             jarvis::discord::discord_link,
             jarvis::discord::discord_unlink,

@@ -429,3 +429,68 @@ body {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+/* Documents : fichier posé, extrait, et dépôt */
+.jv-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 40px);
+  width: fit-content;
+  margin: 0 20px 12px;
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.03));
+  font-size: 0.8rem;
+}
+.jv-file > svg {
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+.jv-file .faint {
+  flex-shrink: 0;
+  font-size: 0.75rem;
+}
+.jv-file.bad .faint {
+  flex-shrink: 1;
+  color: var(--warn);
+}
+.jv-quote {
+  margin: 8px 0 6px;
+}
+.jv-quote blockquote {
+  margin: 0 0 4px;
+  padding: 10px 14px;
+  border-left: 2px solid rgba(255, 255, 255, 0.55);
+  border-radius: 4px 12px 12px 4px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.02));
+  color: var(--text-2);
+  font-size: 0.84rem;
+  line-height: 1.55;
+  white-space: pre-line;
+  user-select: text;
+}
+.jv-quote .btn {
+  max-width: 340px;
+  color: var(--text-2);
+}
+.jv-drop {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border-radius: inherit;
+  background: rgba(10, 11, 14, 0.86);
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.75) inset, 0 0 34px rgba(255, 255, 255, 0.16) inset;
+  font-weight: 550;
+  animation: jv-drop 0.18s ease-out;
+}
+@keyframes jv-drop {
+  from {
+    opacity: 0;
+  }
+}

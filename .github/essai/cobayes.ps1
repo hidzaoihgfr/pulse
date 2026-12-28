@@ -53,3 +53,32 @@ static class P {
 "@
 Add-Type -TypeDefinition $code -OutputAssembly "$PWD\cobayes\Discord.exe" -OutputType WindowsApplication -ReferencedAssemblies System.Windows.Forms, System.Drawing, System.Core
 Get-ChildItem cobayes | ForEach-Object { "$($_.Name) $($_.Length)" }
+# Une fenêtre d'erreur, comme on en voit, et un petit dossier dont on fait glisser un fichier.
+$code = @"
+using System; using System.Drawing; using System.Windows.Forms;
+[assembly: System.Reflection.AssemblyTitle("Installation")]
+static class P {
+  [STAThread] static void Main() {
+    var f = new Form { Text = "Installation de Rocket Arena", Size = new Size(620, 300), StartPosition = FormStartPosition.Manual, Location = new Point(200, 130), BackColor = Color.White };
+    f.Controls.Add(new Label { Text = "Espace disque insuffisant", Font = new Font("Segoe UI", 18), Location = new Point(110, 30), AutoSize = true });
+    f.Controls.Add(new Label { Text = "Il faut 48 Go sur le disque C, il reste 12 Go.", Font = new Font("Segoe UI", 12), Location = new Point(112, 80), AutoSize = true });
+    f.Controls.Add(new Label { Text = "X", Font = new Font("Segoe UI", 24, FontStyle.Bold), ForeColor = Color.White, BackColor = Color.Firebrick, TextAlign = ContentAlignment.MiddleCenter, Bounds = new Rectangle(28, 32, 60, 60) });
+    f.Controls.Add(new Button { Text = "Annuler", Location = new Point(480, 210), Size = new Size(100, 32) });
+    Application.Run(f);
+  }
+}
+"@
+Add-Type -TypeDefinition $code -OutputAssembly "$PWD\cobayes\Installation.exe" -OutputType WindowsApplication -ReferencedAssemblies System.Windows.Forms, System.Drawing
+$code = @"
+using System; using System.Collections.Specialized; using System.Drawing; using System.IO; using System.Windows.Forms;
+[assembly: System.Reflection.AssemblyTitle("Dossier")]
+static class P {
+  [STAThread] static void Main(string[] a) {
+    var f = new Form { Text = "Dossier", Size = new Size(320, 200), StartPosition = FormStartPosition.Manual, Location = new Point(40, 520) };
+    var l = new Label { Text = Path.GetFileName(a[0]), BackColor = Color.LightSteelBlue, TextAlign = ContentAlignment.MiddleCenter, Bounds = new Rectangle(30, 30, 240, 80) };
+    l.MouseDown += (s, e) => { var d = new DataObject(); d.SetFileDropList(new StringCollection { a[0] }); var r = l.DoDragDrop(d, DragDropEffects.Copy | DragDropEffects.Link | DragDropEffects.Move); File.AppendAllText("depot.txt", r + "\n"); };
+    f.Controls.Add(l); Application.Run(f);
+  }
+}
+"@
+Add-Type -TypeDefinition $code -OutputAssembly "$PWD\cobayes\Dossier.exe" -OutputType WindowsApplication -ReferencedAssemblies System.Windows.Forms, System.Drawing

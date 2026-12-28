@@ -51,6 +51,13 @@ export async function pickFile(filters: { name: string; extensions: string[] }[]
   return typeof r === "string" ? r : null;
 }
 
+export async function pickFolder(): Promise<string | null> {
+  if (!isTauri) return "C:\\Users\\Léa\\Documents\\Papiers";
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const r = await open({ multiple: false, directory: true });
+  return typeof r === "string" ? r : null;
+}
+
 export async function pickSavePath(defaultPath: string, filters: { name: string; extensions: string[] }[]): Promise<string | null> {
   if (!isTauri) return null;
   const { save } = await import("@tauri-apps/plugin-dialog");

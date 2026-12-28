@@ -160,6 +160,9 @@ pub fn tuck(app: &AppHandle) {
 
 /// Plus rien de nouveau : la barre se range d'elle-même, sauf si on est en train de s'en servir.
 pub fn rest(app: &AppHandle) {
+    if STAYING.load(Ordering::Relaxed) {
+        return;
+    }
     if app.get_webview_window(LABEL).map(|w| !is_active(&w)).unwrap_or(false) && is_open(app) {
         tuck(app);
     }
@@ -258,6 +261,43 @@ fn fit(w: &WebviewWindow, size: LogicalSize<f64>) {
     let _ = w.set_size(size);
 }
 
+/// Une boîte de dialogue est ouverte : la barre l'attend.
+static STAYING: AtomicBool = AtomicBool::new(false);
+
+pub struct Stay;
+
+pub fn stay() -> Stay {
+    STAYING.store(true, Ordering::Relaxed);
+    Stay
+}
+
+impl Drop for Stay {
+    fn drop(&mut self) {
+        STAYING.store(false, Ordering::Relaxed);
+    }
+}
+
+/// Un fichier passe au-dessus de la barre, ou vient d'y être posé.
+pub fn on_drag(app: &AppHandle, e: &tauri::DragDropEvent) {
+    use tauri::DragDropEvent::*;
+    match e {
+        Enter { .. } => {
+            let _ = app.emit_to(LABEL, "jarvis://drag", true);
+        }
+        Drop { paths, .. } => {
+            let _ = app.emit_to(LABEL, "jarvis://drag", false);
+            if let Some(p) = paths.first() {
+                super::documents::take(app, p.clone());
+                open(app);
+            }
+        }
+        Leave => {
+            let _ = app.emit_to(LABEL, "jarvis://drag", false);
+        }
+        _ => {}
+    }
+}
+
 /// Clic ailleurs : on range la barre, sauf si le focus n'a fait que changer à l'intérieur.
 pub fn on_blur(app: &AppHandle) {
     // Un mot de Jarvis ou une réponse à la voix restent le temps d'être lus : c'est la barre qui les retire.
@@ -267,6 +307,14 @@ pub fn on_blur(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        // Bouton encore enfoncé : un fichier est peut-être en route vers la barre.
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        if crate::desktop::is_mouse_down() {
+            while crate::desktop::is_mouse_down() && std::time::Instant::now() < end {
+                tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        }
         rest(&app);
     });
 }

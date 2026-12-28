@@ -219,11 +219,20 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case "modes_save": { const m = mem.modes as any; m.modes = [...m.modes.filter((x: any) => x.name !== (a.old ?? a.mode.name)), a.mode]; return null as T; }
     case "modes_delete": { const m = mem.modes as any; m.modes = m.modes.filter((x: any) => x.name !== a.name); return null as T; }
     case "modes_run": (mem.modes as any).on = a.on ? a.name : null; return (a.on ? `Mode ${a.name.toLowerCase()}, c'est parti.` : "Fin du mode, tout est comme avant.") as T;
-    case "initiatives_config": return (mem.initiatives ??= { enabled: true, morning: true, heat: true, disk: true }) as T;
+    case "initiatives_config": return (mem.initiatives ??= { enabled: true, morning: true, heat: true, disk: true, mails: true }) as T;
     case "initiatives_configure": mem.initiatives = a.value; return null as T;
+    case "documents_state": return structuredClone((mem.documents ??= { folders: location.search.includes("vide") ? [] : [{ path: "C:\\Users\\Léa\\Documents\\Papiers", count: 128, present: true }, { path: "D:\\Cours", count: 41, present: true }], unreadable: [{ name: "photo-floue.pdf", why: "vide" }, { name: "vieux.pdf", why: "Ce PDF est protégé par un mot de passe." }], total: 169, left: 0, full: false, aloud: false, screen: true })) as T;
+    case "documents_add": (mem.documents as any).folders.push({ path: a.path, count: 0, present: true }); return null as T;
+    case "documents_remove": (mem.documents as any).folders = (mem.documents as any).folders.filter((f: any) => f.path !== a.path); return null as T;
+    case "documents_configure": Object.assign(mem.documents as object, { aloud: a.aloud, screen: a.screen }); return null as T;
+    case "documents_dropped": return (location.search.includes("fichier") ? { name: "bail-nantes.pdf", pages: 3, picture: false, scanned: false, error: null } : null) as T;
+    case "documents_refresh": case "documents_leave": case "documents_pick": case "documents_open": return null as T;
+    case "mails_state": return (mem.gmail ??= { linked: location.search.includes("gmail"), address: "lea@exemple.fr" }) as T;
+    case "mails_link": await new Promise((r) => setTimeout(r, 900)); mem.gmail = { linked: true, address: a.address }; return { count: 3 } as T;
+    case "mails_unlink": mem.gmail = { linked: false, address: "" }; return null as T;
     case "discord_state": return { clientId: "", hasSecret: false, linked: false, redirect: "http://localhost" } as T;
-    case "jarvis_notice": return (location.search.includes("matin") ? { kind: "matin", text: "Bonjour Léa. À Lyon, 4 °C et un ciel couvert, jusqu'à 9 °C cet après-midi. Dentiste, aujourd'hui à 15 h. Le PC va bien.",
-      blocks: [{ title: "Agenda, aujourd'hui", headline: "", lines: [{ label: "27 décembre à 15:00", value: "Dentiste" }], alerts: [], excerpt: null, link: null }] } : null) as T;
+    case "jarvis_notice": return (location.search.includes("matin") ? { kind: "matin", text: "Bonjour Léa. À Lyon, 4 °C et un ciel couvert, jusqu'à 9 °C cet après-midi. Dentiste, aujourd'hui à 15 h. 3 mails importants vous attendent. Le PC va bien.",
+      blocks: [{ title: "Mails importants", headline: "", lines: [{ label: "Hélène Garnier", value: "État des lieux : mardi à 9 h" }, { label: "Banque Zellé", value: "Votre relevé est prêt" }, { label: "Transports Lynx", value: "Votre colis arrive demain" }], alerts: [], excerpt: null, link: "https://mail.google.com/mail/u/" }, { title: "Agenda, aujourd'hui", headline: "", lines: [{ label: "27 décembre à 15:00", value: "Dentiste" }], alerts: [], excerpt: null, link: null }] } : null) as T;
     case "jarvis_action_confirm": return { text: "C'est noté.", undo: "u2" } as T;
     case "jarvis_action_undo": return "C'est annulé." as T;
     case "jarvis_configure": mem.jarvis = a.value; return null as T;
@@ -243,6 +252,12 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
         return { ...base, by: "pulse", note: null, text: "À la une : Une trêve de Noël en discussion en Ukraine. Verglas : quatre départements en vigilance jaune. Les Françaises championnes d'Europe de handball.",
           sources: [{ title: "franceinfo : Une trêve de Noël en discussion en Ukraine", url: "https://www.franceinfo.fr/a" }, { title: "franceinfo : Verglas : quatre départements en vigilance jaune", url: "https://www.franceinfo.fr/b" }],
           blocks: [block("Actualité à la une", [], { excerpt: "1. Une trêve de Noël en discussion en Ukraine\nLes négociations reprennent lundi, avec un échange de prisonniers au programme.\n\n2. Verglas : quatre départements en vigilance jaune\nPrudence sur les routes du quart nord-est." })] } as T;
+      if (/r[eé]siliation|pr[eé]avis/i.test(a.question))
+        return { ...base, by: "ai", private: true, note: null, blocks: [], text: "Vous pouvez partir à tout moment, avec un préavis d'un mois, par lettre recommandée.",
+          quotes: [{ id: 1, name: "bail-nantes.pdf", page: 3, pages: 3, text: "Le locataire peut résilier le bail à tout moment, avec un préavis d'un mois, par lettre recommandée avec accusé de réception." }] } as T;
+      if (/^regarde mon [eé]cran/i.test(a.question))
+        return { ...base, by: "ai", private: true, note: "J'ai regardé la fenêtre « Installation ». L'image est déjà effacée.", blocks: [], text: "Il manque de la place sur le disque C : l'installation demande 12 Go. Libérez-en, ou choisissez un autre disque avec « Parcourir »." } as T;
+      if (/cette erreur/i.test(a.question)) return { ...base, by: "pulse", note: null, blocks: [], text: "Je regarde votre écran ?", offer: `Regarde mon écran : ${a.question}` } as T;
       if (/^mode /i.test(a.question)) return { ...base, by: "pulse", note: null, blocks: [], text: "Mode jeu, c'est parti.", undo: "u1", done: true } as T;
       if (/adore/i.test(a.question))
         return { ...base, by: "ai", note: null, blocks: [], text: "Bon choix. Je vous en mets ?", kept: { id: 9, kind: "gout", text: "J'adore le rap français", source: "entendu", at: Date.now() / 1000 } } as T;

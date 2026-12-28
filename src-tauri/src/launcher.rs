@@ -206,6 +206,13 @@ mod os {
         Command::new("explorer.exe").arg(target).spawn().map(|_| ()).map_err(|e| AppError::msg(format!("Impossible de lancer l'application : {e}")))
     }
 
+    /// Programme qui ouvre les PDF sur ce PC, s'il sait aller à une page.
+    pub fn pdf_reader() -> Option<PathBuf> {
+        let id: String = RegKey::predef(HKEY_CURRENT_USER).open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.pdf\\UserChoice").and_then(|k| k.get_value("ProgId")).unwrap_or_else(|_| "MSEdgePDF".into());
+        let cmd: String = RegKey::predef(winreg::enums::HKEY_CLASSES_ROOT).open_subkey(format!("{id}\\shell\\open\\command")).and_then(|k| k.get_value("")).ok()?;
+        Some(program(&cmd)).filter(|p| p.is_file())
+    }
+
     /// Programme au début d'une ligne de commande du registre.
     fn program(cmd: &str) -> PathBuf {
         let c = cmd.trim();
@@ -248,6 +255,9 @@ mod os {
     }
     pub fn browsers() -> Vec<Browser> {
         vec![]
+    }
+    pub fn pdf_reader() -> Option<PathBuf> {
+        None
     }
 }
 
@@ -380,6 +390,43 @@ pub fn browse(app: &AppHandle, url: &str) -> AppResult<Option<String>> {
     use tauri_plugin_opener::OpenerExt;
     app.opener().open_url(url, None::<&str>).map_err(|e| AppError::msg(e.to_string()))?;
     Ok(None)
+}
+
+/// Adresse d'un fichier de ce PC, pour un navigateur : « file:///C:/Mes%20papiers/bail.pdf ».
+fn file_url(path: &Path) -> String {
+    let p = path.to_string_lossy().replace('\\', "/");
+    let p: String = p.trim_start_matches('/').bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~/:".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    format!("file:///{p}")
+}
+
+/// Ouvre un document, à la bonne page si le lecteur de PDF du PC sait le faire.
+pub fn open_document(app: &AppHandle, path: &Path, page: u32) -> AppResult<()> {
+    if page > 1 && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+        if let Some(exe) = os::pdf_reader() {
+            let stem = crate::desktop::file_stem(&exe.to_string_lossy()).to_lowercase();
+            let mut c = std::process::Command::new(&exe);
+            let known = match stem.as_str() {
+                "msedge" | "chrome" | "firefox" | "brave" | "opera" | "launcher" | "vivaldi" => {
+                    c.arg(format!("{}#page={page}", file_url(path)));
+                    true
+                }
+                "acrobat" | "acrord32" => {
+                    c.args(["/A", &format!("page={page}")]).arg(path);
+                    true
+                }
+                "sumatrapdf" => {
+                    c.args(["-page", &page.to_string()]).arg(path);
+                    true
+                }
+                _ => false,
+            };
+            if known && c.spawn().is_ok() {
+                return Ok(());
+            }
+        }
+    }
+    use tauri_plugin_opener::OpenerExt;
+    app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| AppError::msg(format!("Impossible d'ouvrir ce document : {e}")))
 }
 
 // ---------------- Commandes ----------------
