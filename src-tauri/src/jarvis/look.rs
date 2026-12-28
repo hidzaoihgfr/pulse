@@ -52,6 +52,8 @@ fn game_in_sight(app: &AppHandle) -> bool {
 struct Seen {
     image: sight::Image,
     area: sight::Area,
+    /// L'écran où elle se trouve.
+    screen: sight::Area,
     title: Option<String>,
 }
 
@@ -65,10 +67,13 @@ fn take(app: &AppHandle, whole: bool) -> AppResult<Seen> {
         let (a, s) = sight::areas(w.hwnd)?;
         (a.width >= 60 && a.height >= 40).then_some((w.title, a, s))
     });
-    let (area, title) = match front {
-        Some((t, a, _)) if !whole => (a, Some(t)),
-        Some((_, _, s)) => (s, None),
-        None => (sight::screen().ok_or_else(|| AppError::msg("Je ne vois aucun écran."))?, None),
+    let (area, screen, title) = match front {
+        Some((t, a, s)) if !whole => (a, s, Some(t)),
+        Some((_, _, s)) => (s, s, None),
+        None => {
+            let s = sight::screen().ok_or_else(|| AppError::msg("Je ne vois aucun écran."))?;
+            (s, s, None)
+        }
     };
     // La barre de Jarvis est posée par-dessus : elle ne doit pas cacher ce qu'il y a dessous.
     let bar = window::is_open(app).then(|| sight::Unseen::new(me));
@@ -77,7 +82,7 @@ fn take(app: &AppHandle, whole: bool) -> AppResult<Seen> {
         std::thread::sleep(std::time::Duration::from_millis(120));
     }
     let image = sight::grab(area)?;
-    Ok(Seen { image, area, title })
+    Ok(Seen { image, area, screen, title })
 }
 
 /// Regarde, puis répond.
@@ -88,9 +93,9 @@ pub async fn screen(app: &AppHandle, question: &str, whole: bool) -> AppResult<A
     }
     let handle = app.clone();
     let seen = tauri::async_runtime::spawn_blocking(move || if game_in_sight(&handle) { Ok(None) } else { take(&handle, whole).map(Some) }).await.map_err(|e| AppError::msg(e.to_string()))??;
-    let Some(Seen { image, area, title }) = seen else { return Ok(say(GAME)) };
+    let Some(Seen { image, area, screen, title }) = seen else { return Ok(say(GAME)) };
     // Le liseré reste le temps de la réponse, puis s'efface.
-    let _rim = sight::Rim::show(area);
+    let _rim = sight::Rim::show(area, screen);
     step(app, "Je regarde…");
     if image.is_blank() {
         return Ok(say("Cette fenêtre ne se laisse pas regarder."));

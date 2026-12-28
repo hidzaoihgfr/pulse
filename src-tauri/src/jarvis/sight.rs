@@ -68,32 +68,41 @@ fn span(i: u32, n: u32, full: u32) -> (u32, u32) {
     (a, b.max(a + 1).min(full))
 }
 
-/// Liseré de lumière dessiné autour de ce que Jarvis regarde : blanc, plus doux vers l'intérieur. BGRA prémultiplié.
-fn rim(width: u32, height: u32, unit: f32) -> Vec<u8> {
-    let (w, h) = (width as i32, height as i32);
-    let (radius, line, glow) = (9.0 * unit, 1.6 * unit, 26.0 * unit);
-    let band = (glow + radius).ceil() as i32;
+/// Largeur de la lueur autour de ce que Jarvis regarde.
+const GLOW: f32 = 18.0;
+
+/// Liseré de lumière autour de ce que Jarvis regarde : une ligne blanche, une lueur vers l'extérieur, et une ombre
+/// fine vers l'intérieur, sans quoi il disparaîtrait sur une fenêtre blanche. `at` : la fenêtre, dans cette image.
+/// BGRA prémultiplié.
+fn rim(width: i32, height: i32, at: Area, unit: f32) -> Vec<u8> {
+    let whole = at.x == 0 && at.y == 0 && at.width == width && at.height == height;
+    let (radius, line, glow, shade) = (if whole { 0.0 } else { 9.0 * unit }, 2.2 * unit, GLOW * unit, 13.0 * unit);
+    let (w, h) = (at.width as f32 / 2.0, at.height as f32 / 2.0);
+    let (mx, my) = (at.x as f32 + w, at.y as f32 + h);
     let mut px = vec![0u8; (width * height * 4) as usize];
-    let mut dot = |x: i32, y: i32| {
-        // Distance au bord d'un rectangle aux coins arrondis, vers l'intérieur.
-        let (cx, cy) = (x as f32 + 0.5 - w as f32 / 2.0, y as f32 + 0.5 - h as f32 / 2.0);
-        let (qx, qy) = (cx.abs() - w as f32 / 2.0 + radius, cy.abs() - h as f32 / 2.0 + radius);
-        let inside = -((qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - radius);
-        if inside <= -0.5 {
-            return;
-        }
-        // Adouci dans les coins, net sur les bords droits.
-        let edge = (inside + 0.5).min(1.0);
-        let a = if inside < line { 0.95 } else { 0.34 * (1.0 - (inside - line) / glow).max(0.0).powi(2) } * edge;
-        let v = (a * 255.0).round() as u8;
-        let i = ((y * w + x) * 4) as usize;
-        px[i..i + 4].copy_from_slice(&[v; 4]);
-    };
-    for y in 0..h {
-        if y < band || y >= h - band {
-            (0..w).for_each(|x| dot(x, y));
-        } else {
-            (0..band.min(w)).chain((w - band).max(band.min(w))..w).for_each(|x| dot(x, y));
+    // Le milieu n'est pas touché : inutile de le parcourir.
+    let deep = (line + shade + radius).ceil() as i32;
+    let free = (at.x + deep..at.x + at.width - deep, at.y + deep..at.y + at.height - deep);
+    for y in 0..height {
+        let mut x = 0;
+        while x < width {
+            if free.1.contains(&y) && free.0.contains(&x) {
+                x = free.0.end;
+                continue;
+            }
+            // Distance au bord d'un rectangle aux coins arrondis, positive à l'intérieur.
+            let (qx, qy) = ((x as f32 + 0.5 - mx).abs() - w + radius, (y as f32 + 0.5 - my).abs() - h + radius);
+            let d = radius - (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() - qx.max(qy).min(0.0);
+            let fade = |k: f32| (1.0 - k.clamp(0.0, 1.0)).powi(2);
+            // Part de blanc de la ligne, adoucie d'un pixel de chaque côté.
+            let on = (d + 0.5).clamp(0.0, 1.0) * (line - d + 0.5).clamp(0.0, 1.0);
+            let (white, black) = if d < 0.0 { (0.5 * fade(-d / glow), 0.0) } else { (0.0, 0.42 * fade((d - line) / shade)) };
+            let white = on * 0.98 + (1.0 - on) * white;
+            let alpha = white + (1.0 - on) * black;
+            let i = ((y * width + x) * 4) as usize;
+            let v = (white * 255.0).round() as u8;
+            px[i..i + 4].copy_from_slice(&[v, v, v, (alpha * 255.0).round() as u8]);
+            x += 1;
         }
     }
     px
@@ -104,7 +113,7 @@ pub use imp::*;
 
 #[cfg(windows)]
 mod imp {
-    use super::{rim, Area, Image};
+    use super::{rim, Area, Image, GLOW};
     use crate::error::{AppError, AppResult};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
@@ -226,11 +235,12 @@ mod imp {
     pub struct Rim(Arc<AtomicBool>);
 
     impl Rim {
-        pub fn show(a: Area) -> Rim {
+        /// `screen` : l'écran, que la lueur ne dépasse pas.
+        pub fn show(a: Area, screen: Area) -> Rim {
             let done = Arc::new(AtomicBool::new(false));
             let over = done.clone();
             let _ = std::thread::Builder::new().name("pulse-lisere".into()).spawn(move || unsafe {
-                if let Err(e) = glow(a, &over) {
+                if let Err(e) = glow(a, screen, &over) {
                     log::warn!("liseré : {e}");
                 }
             });
@@ -249,9 +259,15 @@ mod imp {
     }
 
     /// Une fenêtre transparente aux clics, posée par-dessus : elle n'est là que pour être vue.
-    unsafe fn glow(a: Area, over: &AtomicBool) -> windows::core::Result<()> {
+    unsafe fn glow(seen: Area, screen: Area, over: &AtomicBool) -> windows::core::Result<()> {
         const LEAST: Duration = Duration::from_millis(1100);
         const MOST: Duration = Duration::from_secs(90);
+        let unit = (GetDpiForSystemOr96() as f32 / 96.0).max(1.0);
+        let around = (GLOW * unit).ceil() as i32;
+        let a = clip(
+            RECT { left: seen.x - around, top: seen.y - around, right: seen.x + seen.width + around, bottom: seen.y + seen.height + around },
+            RECT { left: screen.x, top: screen.y, right: screen.x + screen.width, bottom: screen.y + screen.height },
+        );
         let class = w!("PulseLisere");
         let module = GetModuleHandleW(None)?;
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: module.into(), lpszClassName: class, ..Default::default() });
@@ -260,7 +276,7 @@ mod imp {
         let mem = CreateCompatibleDC(dc);
         let mut bits = std::ptr::null_mut();
         let bmp = CreateDIBSection(mem, &header(a.width, a.height), DIB_RGB_COLORS, &mut bits, None, 0)?;
-        let px = rim(a.width as u32, a.height as u32, (GetDpiForSystemOr96() as f32 / 96.0).max(1.0));
+        let px = rim(a.width, a.height, Area { x: seen.x - a.x, y: seen.y - a.y, ..seen }, unit);
         std::ptr::copy_nonoverlapping(px.as_ptr(), bits as *mut u8, px.len());
         drop(px);
         let old = SelectObject(mem, bmp);
@@ -427,7 +443,7 @@ mod stub {
     }
     pub struct Rim;
     impl Rim {
-        pub fn show(_: Area) -> Rim {
+        pub fn show(_: Area, _: Area) -> Rim {
             Rim
         }
     }
@@ -475,13 +491,19 @@ mod tests {
 
     #[test]
     fn draws_a_rim_of_light() {
-        let (w, h) = (400u32, 300u32);
-        let px = rim(w, h, 1.0);
-        let a = |x: u32, y: u32| px[((y * w + x) * 4 + 3) as usize];
-        assert_eq!(a(0, 0), 0, "coin arrondi");
-        assert!(a(200, 0) > 230 && a(0, 150) > 230, "bord net");
-        assert!(a(200, 8) > 20 && a(200, 8) < 120 && a(200, 20) < a(200, 8), "lueur vers l'intérieur");
-        assert_eq!(a(200, 150), 0, "le milieu reste libre");
+        let (w, h) = (440, 340);
+        let px = rim(w, h, Area { x: 20, y: 20, width: 400, height: 300 }, 1.0);
+        let at = |x: i32, y: i32| (px[((y * w + x) * 4) as usize], px[((y * w + x) * 4 + 3) as usize]);
+        if let Ok(f) = std::env::var("PULSE_TEST_RIM") {
+            std::fs::write(f, &px).unwrap();
+        }
+        assert!(at(200, 20).0 > 230 && at(20, 150).0 > 230 && at(419, 150).0 > 230, "ligne nette");
+        assert!(at(200, 15).0 > at(200, 6).0 && at(200, 6).0 > 5, "lueur vers l'extérieur");
+        assert!(at(200, 25).1 > 40 && at(200, 25).0 < at(200, 25).1 / 2, "ombre vers l'intérieur, pour une fenêtre blanche");
+        assert_eq!(at(200, 170), (0, 0), "le milieu reste libre");
+        // Tout l'écran : pas de coin arrondi, ni de lueur au-delà.
+        let px = rim(300, 200, Area { x: 0, y: 0, width: 300, height: 200 }, 1.0);
+        assert!(px[0] > 230 && px[(100 * 300 + 299) * 4] > 230);
     }
 
     /// Sur un vrai bureau : le liseré se voit, puis disparaît sans laisser de trace.
@@ -495,14 +517,14 @@ mod tests {
         let before = grab(area).unwrap();
         println!("regard : {:?} pour {}x{}, écran {all:?}", t.elapsed(), before.width, before.height);
         let light = |i: &Image| (60..640).map(|x| i.px[x * 4] as u32).sum::<u32>() / 580;
-        let rim = Rim::show(area);
+        let rim = Rim::show(area, all);
         std::thread::sleep(Duration::from_millis(700));
         let during = grab(area).unwrap();
         drop(rim);
         std::thread::sleep(Duration::from_millis(1800));
         let after = grab(area).unwrap();
         println!("bord : {} puis {} puis {}", light(&before), light(&during), light(&after));
-        assert!(light(&during) > 200, "le liseré se voit");
+        assert!(light(&during) > 220, "le liseré se voit");
         assert!(light(&after).abs_diff(light(&before)) < 12, "et disparaît");
     }
 }
