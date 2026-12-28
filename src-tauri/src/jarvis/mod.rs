@@ -624,7 +624,11 @@ where
                 .await
                 .map_err(|e| Failure::Ollama(e.to_string()))?;
             if reply.calls.is_empty() || round >= 4 {
-                let text = clean(&reply.content);
+                let mut text = clean(&reply.content);
+                if boasted && command::forecasts(&text) && !command::forecasts(question) && !calls.iter().any(|c: &Call| outside::is(&c.name)) {
+                    // Il parle encore du temps sans l'avoir consulté : le reste de sa réponse suffit.
+                    text = facts::only(&text, |s| !command::forecasts(s));
+                }
                 if let Some(r) = command::meant(&text, Local::now().date_naive()).filter(|_| known.is_empty() && calls.is_empty()) {
                     return Err(Failure::Order(Some(r)));
                 }
@@ -1810,6 +1814,8 @@ mod tests {
         let (r, _) = ask("aide-moi un peu là", vec![says("Je mets un thème sombre."), says("C'est fait, j'ai mis le thème sombre.")], vec![]).await;
         assert!(matches!(r, Err(Failure::Order(None))));
         let (r, _) = ask("une idée pour samedi", vec![says("Il fera beau, allez au parc."), says("Un musée, puis un bon film.")], vec![]).await;
+        assert_eq!(r.unwrap_or_else(|_| panic!()).text, "Un musée, puis un bon film.");
+        let (r, _) = ask("une idée pour samedi", vec![says("Il fera beau, allez au parc."), says("Il fait doux. Un musée, puis un bon film.")], vec![]).await;
         assert_eq!(r.unwrap_or_else(|_| panic!()).text, "Un musée, puis un bon film.");
         let (r, _) = ask("commande une pizza", vec![order(json!({ "action": "impossible" }))], vec![]).await;
         assert!(matches!(r, Err(Failure::Order(None))));

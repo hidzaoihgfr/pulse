@@ -79,10 +79,11 @@ fn rim(width: u32, height: u32, unit: f32) -> Vec<u8> {
         let (cx, cy) = (x as f32 + 0.5 - w as f32 / 2.0, y as f32 + 0.5 - h as f32 / 2.0);
         let (qx, qy) = (cx.abs() - w as f32 / 2.0 + radius, cy.abs() - h as f32 / 2.0 + radius);
         let inside = -((qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - radius);
-        if inside <= 0.0 {
+        if inside <= -0.5 {
             return;
         }
-        let edge = inside.min(1.0);
+        // Adouci dans les coins, net sur les bords droits.
+        let edge = (inside + 0.5).min(1.0);
         let a = if inside < line { 0.95 } else { 0.34 * (1.0 - (inside - line) / glow).max(0.0).powi(2) } * edge;
         let v = (a * 255.0).round() as u8;
         let i = ((y * w + x) * 4) as usize;
@@ -478,7 +479,7 @@ mod tests {
         let px = rim(w, h, 1.0);
         let a = |x: u32, y: u32| px[((y * w + x) * 4 + 3) as usize];
         assert_eq!(a(0, 0), 0, "coin arrondi");
-        assert!(a(200, 1) > 200 && a(1, 150) > 200, "bord net");
+        assert!(a(200, 0) > 230 && a(0, 150) > 230, "bord net");
         assert!(a(200, 8) > 20 && a(200, 8) < 120 && a(200, 20) < a(200, 8), "lueur vers l'intérieur");
         assert_eq!(a(200, 150), 0, "le milieu reste libre");
     }

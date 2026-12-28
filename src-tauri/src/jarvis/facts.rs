@@ -181,6 +181,22 @@ pub fn finished(text: &str) -> String {
     c[..n].iter().collect()
 }
 
+/// Garde les phrases qui conviennent.
+pub fn only(text: &str, keep: impl Fn(&str) -> bool) -> String {
+    let c = one_line(text);
+    let (mut out, mut from) = (vec![], 0);
+    for i in 0..c.len() {
+        if i + 1 == c.len() || ends(&c, i) {
+            let s: String = c[from..=i].iter().collect();
+            from = i + 1;
+            if keep(s.trim()) {
+                out.push(s.trim().to_string());
+            }
+        }
+    }
+    out.join(" ")
+}
+
 pub fn brief_to(text: &str, max: usize, chars: usize) -> String {
     let c = one_line(text);
     let (mut kept, mut count) = (0, 0);
