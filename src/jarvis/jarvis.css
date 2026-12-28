@@ -404,7 +404,7 @@ body {
   position: relative;
   border-color: transparent;
   background: radial-gradient(520px 150px at 14% -30%, rgba(255, 255, 255, 0.16), transparent 70%), radial-gradient(420px 160px at 96% 118%, rgba(255, 255, 255, 0.07), transparent 70%),
-    linear-gradient(180deg, rgba(24, 26, 31, 0.93), rgba(9, 10, 13, 0.95));
+    linear-gradient(180deg, rgba(24, 26, 31, 0.965), rgba(9, 10, 13, 0.975));
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
 }
 /* Liseré lumineux : vif en haut à gauche, il s'éteint et reprend en bas à droite. */

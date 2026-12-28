@@ -1,7 +1,8 @@
 // Lance l'application Windows réelle, la pilote comme un utilisateur et signale toute fermeture inattendue.
 // Usage : node pilote.mjs <pulse.exe>
 import { execFileSync, spawn } from "node:child_process";
-import { openSync } from "node:fs";
+import { copyFileSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 
 const [exe] = process.argv.slice(2);
@@ -217,6 +218,22 @@ if (process.env.PULSE_VOIX) {
     return `coupé ${Date.now() - t} ms après le début de « attends, stop »`;
   });
   await step("OK Jarvis, refermé", async () => { await voice({ wake: false }); await wait(7000); await call("jarvis_hide"); });
+  await step("documents : sa voix n'en dit rien sans l'accord", async () => {
+    const dir = resolve("papiers-voix");
+    mkdirSync(dir, { recursive: true });
+    copyFileSync("src-tauri/essai/bail.pdf", `${dir}/bail.pdf`);
+    await call("documents_add", { path: dir });
+    await until("lecture du dossier", async () => JSON.parse(await call("documents_state")).total === 1, 60000);
+    const heard = () => readFileSync("voix.txt", "utf8");
+    const from = heard().length;
+    const a = JSON.parse(await call("jarvis_ask", { question: "Que dit mon bail sur la résiliation ?", spoken: true }));
+    await wait(5000);
+    await call("jarvis_ask", { question: "Répète", spoken: true });
+    await wait(4000);
+    const said = heard().slice(from);
+    await call("documents_remove", { path: dir });
+    return expect(a.quotes[0].page === 3 && a.private && /écran|affiché/.test(said) && !/préavis|locataire|résili|passage|document/i.test(said), "ce qu'il a dit", said.trim());
+  });
   await step("nouveautés, déjà vues sur une installation neuve", async () => expect((await call("settings_get", { key: "app.newsSeen" })) === JSON.stringify((await call("app_info").then(JSON.parse)).version), "version vue", await call("settings_get", { key: "app.newsSeen" })));
 }
 

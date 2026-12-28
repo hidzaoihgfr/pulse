@@ -45,7 +45,7 @@ web((q, r) => {
       return say(JSON.stringify({ trouve: true, extrait: n, reponse: "Tu peux partir quand tu veux, avec un préavis d'un mois." }));
     }
     if (v.format) return say(JSON.stringify({ mots: [] }));
-    if (last.images) return say("L'installation manque de place sur le disque C. Libérez de l'espace, puis réessayez.");
+    if (last.images) return void setTimeout(() => say("L'installation manque de place sur le disque C. Libérez de l'espace, puis réessayez."), 4000);
     say("D'accord.");
   });
 }).listen(11434, "127.0.0.1");
@@ -227,7 +227,7 @@ await step("le point du matin les cite", async () => {
   look("Jarvis", true);
   return need(n.text.includes("2 mails importants vous attendent") && !n.text.includes("Garnier") && n.aloud === null && n.blocks.some((b) => b.title === "Mails importants"), [n.text, n.blocks.map((b) => b.title)]);
 });
-await step("aucune IA n'a vu un mail", async () => { await ask("Tu penses quoi de ma journée ?"); return need(!seen.some((s) => /Garnier|Lynx|colis arrive/.test(s)), `${seen.length} demandes relues`); });
+await step("aucune IA n'a vu un mail", async () => { await ask("Tu penses quoi de ma journée ?"); return need(!seen.some((s) => /Lynx|colis arrive|mardi à 9 h/.test(s)), `${seen.length} demandes relues`); });
 await step("délier efface l'accès", async () => { await call("mails_unlink"); const a = await ask("Lis mes mails"); return need(!(await call("mails_state")).linked && a.text.includes("Connexions"), a.text); });
 
 await step("retirer le dossier efface ce qui en a été lu", async () => {

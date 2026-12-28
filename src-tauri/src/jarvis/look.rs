@@ -56,7 +56,12 @@ struct Seen {
 }
 
 fn take(app: &AppHandle, whole: bool) -> AppResult<Seen> {
-    let front = desktop::list_windows().into_iter().find_map(|w| {
+    // Sa propre barre est devant quand on lui écrit : ce n'est pas elle qu'il faut regarder.
+    #[cfg(windows)]
+    let me = app.get_webview_window(window::LABEL).and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let me = 0;
+    let front = desktop::list_windows().into_iter().filter(|w| w.hwnd != me).find_map(|w| {
         let (a, s) = sight::areas(w.hwnd)?;
         (a.width >= 60 && a.height >= 40).then_some((w.title, a, s))
     });
@@ -66,10 +71,7 @@ fn take(app: &AppHandle, whole: bool) -> AppResult<Seen> {
         None => (sight::screen().ok_or_else(|| AppError::msg("Je ne vois aucun écran."))?, None),
     };
     // La barre de Jarvis est posée par-dessus : elle ne doit pas cacher ce qu'il y a dessous.
-    #[cfg(windows)]
-    let bar = app.get_webview_window(window::LABEL).filter(|_| window::is_open(app)).and_then(|w| w.hwnd().ok()).map(|h| sight::Unseen::new(h.0 as isize));
-    #[cfg(not(windows))]
-    let bar = window::is_open(app).then(|| sight::Unseen::new(0));
+    let bar = window::is_open(app).then(|| sight::Unseen::new(me));
     let aside = bar.as_ref().filter(|b| !b.worked()).map(|_| window::aside(app));
     if aside.is_some() {
         std::thread::sleep(std::time::Duration::from_millis(120));

@@ -116,7 +116,11 @@ fn pdf(bytes: &[u8]) -> AppResult<Text> {
     match seen {
         Ok(n) => Ok(Text { cut: if all { n > MAX_SCANNED } else { wanted.len() > MAX_SCANNED }, pages, scanned, image: None }),
         Err(_) if pages.iter().any(|p| !is_bare(p)) => Ok(Text { pages, ..Default::default() }),
-        Err(e) => Err(AppError::msg(if e.to_string().to_lowercase().contains("password") || e.to_string().to_lowercase().contains("mot de passe") { "Ce PDF est protégé par un mot de passe.".into() } else { format!("Je n'arrive pas à lire ce PDF : {e}") })),
+        Err(e) => Err({
+            log::warn!("pdf : {e}");
+            let e = e.to_string().to_lowercase();
+            AppError::msg(if e.contains("password") || e.contains("mot de passe") { "Ce PDF est protégé par un mot de passe." } else { "Ce PDF est abîmé, ou protégé." })
+        }),
     }
 }
 
