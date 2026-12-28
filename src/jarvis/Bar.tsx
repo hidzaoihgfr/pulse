@@ -442,7 +442,7 @@ export function Bar() {
   // Affichée pour la voix, donc sans la main : la barre se retire seule une fois l'échange fini.
   useEffect(() => {
     // En appel, il écoute sans arrêt : seule sa voix retient la barre.
-    if (busy || pending || cards || hovered || small || follow || drag || file?.pages === 0 || (call ? voice.state === "speaking" : voice.state !== "idle" && voice.state !== "error")) return;
+    if (busy || pending || cards || hovered || small || follow || drag || (file?.pages === 0 && !file.error) || (call ? voice.state === "speaking" : voice.state !== "idle" && voice.state !== "error")) return;
     const id = window.setTimeout(() => invoke("jarvis_rest").catch(() => {}), call ? TUCK_AFTER : talk.at(-1)?.notice ? 45_000 : 12_000);
     return () => window.clearTimeout(id);
   }, [busy, pending, cards, hovered, voice.state, talk, small, follow, drag, file, !!call]);

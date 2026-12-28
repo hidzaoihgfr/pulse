@@ -84,7 +84,7 @@ fn take(app: &AppHandle, whole: bool) -> AppResult<Seen> {
 pub async fn screen(app: &AppHandle, question: &str, whole: bool) -> AppResult<Answer> {
     let say = |t: &str| Answer { text: t.into(), by: "pulse", ..Default::default() };
     if !documents::config(&app.state::<Db>()).screen {
-        return Ok(say("Vous m'avez demandé de ne pas regarder l'écran. Ça se change dans Paramètres, Documents."));
+        return Ok(say("Vous m'avez demandé de ne pas regarder l'écran. Ça se change dans Paramètres, Documents et écran."));
     }
     let handle = app.clone();
     let seen = tauri::async_runtime::spawn_blocking(move || if game_in_sight(&handle) { Ok(None) } else { take(&handle, whole).map(Some) }).await.map_err(|e| AppError::msg(e.to_string()))??;

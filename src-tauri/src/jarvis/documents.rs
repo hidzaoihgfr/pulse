@@ -423,6 +423,7 @@ pub fn covers(app: &AppHandle, question: &str) -> bool {
 pub fn forget(app: &AppHandle) {
     let st = library(app);
     *st.documents.last.lock() = None;
+    *st.documents.reading.lock() = None;
     *st.documents.dropped.lock() = None;
     show_dropped(app, None);
 }
@@ -523,7 +524,7 @@ pub async fn answer(app: &AppHandle, question: &str, ask: Ask, data: bool) -> Ap
             return Ok(None);
         }
         let any = !config(&app.state::<Db>()).folders.is_empty();
-        return Ok(Some(say(if any { "Je n'ai encore rien lu dans vos dossiers. Laissez-moi quelques minutes." } else { "Je n'ai aucun document à lire. Déposez un fichier sur ma barre, ou choisissez un dossier dans Paramètres, Documents." }.into())));
+        return Ok(Some(say(if any { "Je n'ai encore rien lu dans vos dossiers. Laissez-moi quelques minutes." } else { "Je n'ai aucun document à lire. Déposez un fichier sur ma barre, ou choisissez un dossier dans Paramètres, Documents et écran." }.into())));
     }
     if ask == Ask::List && !dropped {
         return list(app).map(Some);
@@ -912,7 +913,7 @@ pub fn take(app: &AppHandle, path: PathBuf) {
     let fail = |e: String| show_dropped(app, Some(Shown { name: name.clone(), pages: 0, picture: false, scanned: false, error: Some(e) }));
     let ext = reader::extension(&path);
     if path.is_dir() {
-        return fail("C'est un dossier : ajoutez-le dans Paramètres, Documents.".into());
+        return fail("C'est un dossier : ajoutez-le dans Paramètres, Documents et écran.".into());
     }
     if !reader::DOCUMENTS.contains(&ext.as_str()) && !reader::IMAGES.contains(&ext.as_str()) {
         return fail("Je lis les PDF, Word, textes et images.".into());
@@ -941,7 +942,14 @@ pub fn take(app: &AppHandle, path: PathBuf) {
             store(&index, &path.to_string_lossy(), 0, 0, &Ok(t))?;
             Ok(Dropped { path: path.clone(), name: file_name(&path), pages, scanned, cut, index, image })
         });
-        *st.documents.reading.lock() = None;
+        // Retiré entre-temps, ou remplacé par un autre : celui-ci n'est plus attendu.
+        {
+            let mut reading = st.documents.reading.lock();
+            if reading.as_deref() != Some(file_name(&path).as_str()) {
+                return;
+            }
+            *reading = None;
+        }
         match r {
             Ok(d) => {
                 *st.documents.dropped.lock() = Some(d);

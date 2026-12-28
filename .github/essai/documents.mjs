@@ -162,6 +162,11 @@ await step("les questions portent sur lui", async () => {
   const b = await ask("J'ai quoi demain ?");
   return need(a.quotes[0]?.id === 0 && a.quotes[0].page === 3 && !b.private, [a.text, b.text]);
 });
+await step("retiré pendant sa lecture, il ne revient pas", async () => {
+  await call("documents_leave");
+  await wait(1500);
+  return need((await call("documents_dropped")) === null, "parti");
+});
 await step("nouvelle conversation : le fichier est oublié", async () => { await call("jarvis_reset"); return need((await call("documents_dropped")) === null, "oublié"); });
 ps("-Command", "Stop-Process -Name Dossier -Force -ErrorAction SilentlyContinue");
 
